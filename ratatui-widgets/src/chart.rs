@@ -1023,8 +1023,13 @@ impl<'a> Chart<'a> {
             return;
         }
 
-        for (i, label) in labels.iter().enumerate() {
-            let dy = i as u16 * (graph_area.height - 1) / (labels_len - 1);
+        let last_row = u32::from(graph_area.height.saturating_sub(1));
+        let interval_count = u32::from(labels_len - 1);
+        for (index, label) in (0..labels_len).zip(labels) {
+            // `index * last_row` can exceed `u16::MAX` (1800 labels on a 40-row chart), so the
+            // spacing is computed in `u32`. The result is at most `last_row`, so it fits a `u16`.
+            let dy = u32::from(index) * last_row / interval_count;
+            let dy = u16::try_from(dy).unwrap_or(u16::MAX);
             if dy < graph_area.bottom() {
                 let label_area = Rect::new(
                     x,
@@ -2249,5 +2254,19 @@ mod tests {
                 "##AAA  B   C",
             ])
         );
+    }
+
+    /// With 1800 labels on a 40-row chart, `index * last_row` exceeds `u16::MAX`.
+    #[test]
+    fn y_labels_do_not_overflow_wide_spacing() {
+        let labels: Vec<String> = (0..1800).map(|i| i.to_string()).collect();
+        let y_axis = Axis::default().labels(labels.iter().map(String::as_str));
+        let chart = Chart::new(vec![]).y_axis(y_axis);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 40));
+
+        chart.render(buffer.area, &mut buffer);
+
+        // 1799 is the top label. It only reaches row 0 when the spacing product does not wrap.
+        assert_eq!(buffer[(0, 0)].symbol(), "1");
     }
 }
