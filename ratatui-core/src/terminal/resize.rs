@@ -32,6 +32,7 @@ impl<B: Backend> Terminal<B> {
                     height,
                     area.as_size(),
                     offset_in_previous_viewport,
+                    None,
                 )?;
                 (next_area, Some(cursor_position))
             }
@@ -163,24 +164,6 @@ mod tests {
         }
 
         fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-
-        #[cfg(feature = "scrolling-regions")]
-        fn scroll_region_up(
-            &mut self,
-            _region: core::ops::Range<u16>,
-            _line_count: u16,
-        ) -> Result<(), Self::Error> {
-            Ok(())
-        }
-
-        #[cfg(feature = "scrolling-regions")]
-        fn scroll_region_down(
-            &mut self,
-            _region: core::ops::Range<u16>,
-            _line_count: u16,
-        ) -> Result<(), Self::Error> {
             Ok(())
         }
     }
@@ -504,7 +487,7 @@ mod tests {
             ..old_area
         };
 
-        terminal.resize(new_area);
+        terminal.resize(new_area).unwrap();
         assert_eq!(terminal.viewport_area, new_area);
         let all_clear = terminal
             .current_buffer_mut()

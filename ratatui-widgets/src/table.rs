@@ -12,7 +12,7 @@ use ratatui_core::text::Text;
 use ratatui_core::widgets::{StatefulWidget, Widget};
 
 pub use self::cell::Cell;
-pub use self::highlight_spacing::HighlightSpacing;
+pub use self::highlight_spacing::TableHighlightSpacing;
 pub use self::row::Row;
 pub use self::state::TableState;
 use crate::block::{Block, BlockExt};
@@ -267,7 +267,7 @@ pub struct Table<'a> {
     highlight_symbol: Text<'a>,
 
     /// Decides when to allocate spacing for the row selection
-    highlight_spacing: HighlightSpacing,
+    highlight_spacing: TableHighlightSpacing,
 
     /// Controls how to distribute extra space among the columns
     flex: Flex,
@@ -290,7 +290,7 @@ impl Default for Table<'_> {
             column_highlight_style: Style::new(),
             cell_highlight_style: Style::new(),
             highlight_symbol: Text::default(),
-            highlight_spacing: HighlightSpacing::default(),
+            highlight_spacing: TableHighlightSpacing::default(),
             flex: Flex::Start,
             scroll_padding: 0,
         }
@@ -670,15 +670,15 @@ impl<'a> Table<'a> {
     /// enabled) and is used to shift the table when a row is selected. This method allows you to
     /// configure when this spacing is allocated.
     ///
-    /// - [`HighlightSpacing::Always`] will always allocate the spacing, regardless of whether a row
-    ///   is selected or not. This means that the table will never change size, regardless of if a
-    ///   row is selected or not.
-    /// - [`HighlightSpacing::WhenSelected`] will only allocate the spacing if a row is selected.
-    ///   This means that the table will shift when a row is selected. This is the default setting
-    ///   for backwards compatibility, but it is recommended to use `HighlightSpacing::Always` for a
-    ///   better user experience.
-    /// - [`HighlightSpacing::Never`] will never allocate the spacing, regardless of whether a row
-    ///   is selected or not. This means that the highlight symbol will never be drawn.
+    /// - [`TableHighlightSpacing::Always`] will always allocate the spacing, regardless of whether
+    ///   a row is selected or not. This means that the table will never change size, regardless of
+    ///   if a row is selected or not.
+    /// - [`TableHighlightSpacing::WhenSelected`] will only allocate the spacing if a row is
+    ///   selected. This means that the table will shift when a row is selected. This is the default
+    ///   setting for backwards compatibility, but it is recommended to use
+    ///   `TableHighlightSpacing::Always` for a better user experience.
+    /// - [`TableHighlightSpacing::Never`] will never allocate the spacing, regardless of whether a
+    ///   row is selected or not. This means that the highlight symbol will never be drawn.
     ///
     /// This is a fluent setter method which must be chained or used as it consumes self
     ///
@@ -686,14 +686,14 @@ impl<'a> Table<'a> {
     ///
     /// ```rust
     /// use ratatui::layout::Constraint;
-    /// use ratatui::widgets::{HighlightSpacing, Row, Table};
+    /// use ratatui::widgets::{Row, Table, TableHighlightSpacing};
     ///
     /// let rows = [Row::new(vec!["Cell1", "Cell2"])];
     /// let widths = [Constraint::Length(5), Constraint::Length(5)];
-    /// let table = Table::new(rows, widths).highlight_spacing(HighlightSpacing::Always);
+    /// let table = Table::new(rows, widths).highlight_spacing(TableHighlightSpacing::Always);
     /// ```
     #[must_use = "method moves the value of self and returns the modified value"]
-    pub const fn highlight_spacing(mut self, value: HighlightSpacing) -> Self {
+    pub const fn highlight_spacing(mut self, value: TableHighlightSpacing) -> Self {
         self.highlight_spacing = value;
         self
     }
@@ -845,11 +845,7 @@ impl Table<'_> {
     fn render_header(&self, area: Rect, buf: &mut Buffer, column_widths: &[Rect]) {
         if let Some(ref header) = self.header {
             buf.set_style(area, header.style);
-            for (cell_area, cell) in column_widths.iter().zip(header.cells.iter()) {
-                let new_x = area.x + cell_area.x;
-                let area_to_render = Rect::new(new_x, area.y, cell_area.width, area.height);
-                cell.render(area_to_render, buf);
-            }
+            self.render_row_cells(buf, column_widths, &header.cells, area);
         }
     }
 
@@ -860,11 +856,7 @@ impl Table<'_> {
     fn render_footer(&self, area: Rect, buf: &mut Buffer, column_widths: &[Rect]) {
         if let Some(ref footer) = self.footer {
             buf.set_style(area, footer.style);
-            for (cell_area, cell) in column_widths.iter().zip(footer.cells.iter()) {
-                let new_x = area.x + cell_area.x;
-                let area_to_render = Rect::new(new_x, area.y, cell_area.width, area.height);
-                cell.render(area_to_render, buf);
-            }
+            self.render_row_cells(buf, column_widths, &footer.cells, area);
         }
     }
 
@@ -906,7 +898,7 @@ impl Table<'_> {
             if selection_width > 0 && is_selected {
                 self.set_selection_style(buf, selection_width, row_area, row);
             }
-            self.render_row_cells(buf, columns_widths.iter().collect(), &row.cells, row_area);
+            self.render_row_cells(buf, columns_widths, &row.cells, row_area);
             if is_selected {
                 selected_row_area = Some(row_area);
             }
@@ -948,11 +940,11 @@ impl Table<'_> {
     fn render_row_cells(
         &self,
         buf: &mut Buffer,
-        column_widths: Vec<&Rect>,
-        cells: &Vec<Cell>,
+        column_widths: &[Rect],
+        cells: &[Cell],
         row_area: Rect,
     ) {
-        let mut column_widths_iterator = column_widths.into_iter();
+        let mut column_widths_iterator = column_widths.iter();
         for current_cell in cells {
             if let Some(cell_area) = Self::get_cell_area(
                 &mut column_widths_iterator,
@@ -1253,7 +1245,7 @@ mod tests {
         assert_eq!(table.style, Style::default());
         assert_eq!(table.row_highlight_style, Style::default());
         assert_eq!(table.highlight_symbol, Text::default());
-        assert_eq!(table.highlight_spacing, HighlightSpacing::WhenSelected);
+        assert_eq!(table.highlight_spacing, TableHighlightSpacing::WhenSelected);
         assert_eq!(table.flex, Flex::Start);
         assert_eq!(table.scroll_padding, 0);
     }
@@ -1270,7 +1262,7 @@ mod tests {
         assert_eq!(table.style, Style::default());
         assert_eq!(table.row_highlight_style, Style::default());
         assert_eq!(table.highlight_symbol, Text::default());
-        assert_eq!(table.highlight_spacing, HighlightSpacing::WhenSelected);
+        assert_eq!(table.highlight_spacing, TableHighlightSpacing::WhenSelected);
         assert_eq!(table.flex, Flex::Start);
         assert_eq!(table.scroll_padding, 0);
     }
@@ -1388,8 +1380,8 @@ mod tests {
 
     #[test]
     fn highlight_spacing() {
-        let table = Table::default().highlight_spacing(HighlightSpacing::Always);
-        assert_eq!(table.highlight_spacing, HighlightSpacing::Always);
+        let table = Table::default().highlight_spacing(TableHighlightSpacing::Always);
+        assert_eq!(table.highlight_spacing, TableHighlightSpacing::Always);
     }
 
     #[test]
@@ -1642,6 +1634,44 @@ mod tests {
             let table = Table::new(rows, [Constraint::Length(column_width); 3]);
             Widget::render(table, Rect::new(0, 0, width, 2), &mut buf);
             assert_eq!(buf, *expected);
+        }
+
+        #[rstest]
+        #[case::zero(0, "Z          ")]
+        #[case::one(1, "ABC Z      ")]
+        #[case::two(2, "ABCDEFG Z  ")]
+        #[case::beyond_available(4, "ABCDEFG    ")]
+        fn render_column_spans_in_header_and_footer(#[case] span: u16, #[case] expected: &str) {
+            let row = Row::new([Cell::new("ABCDEFG").column_span(span), Cell::new("Z")]);
+            let table = Table::new([row.clone()], [Constraint::Length(3); 3])
+                .header(row.clone())
+                .footer(row);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 11, 3));
+
+            Widget::render(table, buf.area, &mut buf);
+
+            assert_eq!(buf, Buffer::with_lines([expected; 3]));
+        }
+
+        #[test]
+        fn render_column_spans_in_styled_offset_header_and_footer() {
+            let row =
+                Row::new([Cell::new("ABCDEFG").column_span(2).red(), Cell::new("Z")]).on_blue();
+            let table = Table::new([row.clone()], [Constraint::Length(3); 3])
+                .header(row.clone())
+                .footer(row);
+            let area = Rect::new(10, 5, 11, 3);
+            let mut buf = Buffer::empty(area);
+            let mut expected = Buffer::empty(area);
+            expected.set_style(area, Style::new().on_blue());
+            for y in 5..8 {
+                expected.set_string(10, y, "ABCDEFG", Style::new().red());
+                expected.set_string(18, y, "Z", Style::new());
+            }
+
+            Widget::render(table, area, &mut buf);
+
+            assert_eq!(buf, expected);
         }
 
         #[test]
@@ -2074,7 +2104,7 @@ mod tests {
             let table = Table::default().widths([Percentage(30), Percentage(30)]);
             assert_eq!(
                 table.get_column_widths(20, 0, 0),
-                [Rect::new(0, 0, 6, 1), Rect::new(7, 0, 6, 1)]
+                [Rect::new(0, 0, 6, 1), Rect::new(7, 0, 5, 1)]
             );
 
             // with selection, more than needed width
@@ -2085,7 +2115,6 @@ mod tests {
             );
 
             // without selection, less than needed width
-            // rounds from positions: [0.0, 0.0, 2.1, 3.1, 5.2, 7.0]
             let table = Table::default().widths([Percentage(30), Percentage(30)]);
             assert_eq!(
                 table.get_column_widths(7, 0, 0),
@@ -2093,7 +2122,6 @@ mod tests {
             );
 
             // with selection, less than needed width
-            // rounds from positions: [0.0, 3.0, 5.1, 6.1, 7.0, 7.0]
             let table = Table::default().widths([Percentage(30), Percentage(30)]);
             assert_eq!(
                 table.get_column_widths(7, 3, 0),
@@ -2104,35 +2132,31 @@ mod tests {
         #[test]
         fn ratio_constraint() {
             // without selection, more than needed width
-            // rounds from positions: [0.00, 0.00, 6.67, 7.67, 14.33]
             let table = Table::default().widths([Ratio(1, 3), Ratio(1, 3)]);
             assert_eq!(
                 table.get_column_widths(20, 0, 0),
-                [Rect::new(0, 0, 7, 1), Rect::new(8, 0, 6, 1)]
+                [Rect::new(0, 0, 6, 1), Rect::new(7, 0, 7, 1)]
             );
 
             // with selection, more than needed width
-            // rounds from positions: [0.00, 3.00, 10.67, 17.33, 20.00]
             let table = Table::default().widths([Ratio(1, 3), Ratio(1, 3)]);
             assert_eq!(
                 table.get_column_widths(20, 3, 0),
-                [Rect::new(3, 0, 6, 1), Rect::new(10, 0, 5, 1)]
+                [Rect::new(3, 0, 5, 1), Rect::new(9, 0, 6, 1)]
             );
 
             // without selection, less than needed width
-            // rounds from positions: [0.00, 2.33, 3.33, 5.66, 7.00]
             let table = Table::default().widths([Ratio(1, 3), Ratio(1, 3)]);
             assert_eq!(
                 table.get_column_widths(7, 0, 0),
-                [Rect::new(0, 0, 2, 1), Rect::new(3, 0, 3, 1)]
+                [Rect::new(0, 0, 2, 1), Rect::new(3, 0, 2, 1)]
             );
 
             // with selection, less than needed width
-            // rounds from positions: [0.00, 3.00, 5.33, 6.33, 7.00, 7.00]
             let table = Table::default().widths([Ratio(1, 3), Ratio(1, 3)]);
             assert_eq!(
                 table.get_column_widths(7, 3, 0),
-                [Rect::new(3, 0, 1, 1), Rect::new(5, 0, 2, 1)]
+                [Rect::new(3, 0, 1, 1), Rect::new(5, 0, 1, 1)]
             );
         }
 
@@ -2246,7 +2270,7 @@ mod tests {
 
         #[track_caller]
         fn test_table_with_selection<'line, Lines>(
-            highlight_spacing: HighlightSpacing,
+            highlight_spacing: TableHighlightSpacing,
             columns: u16,
             spacing: u16,
             selection: Option<usize>,
@@ -2271,7 +2295,7 @@ mod tests {
         fn excess_area_highlight_symbol_and_column_spacing_allocation() {
             // no highlight_symbol rendered ever
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 15,   // width
                 0,    // spacing
                 None, // selection
@@ -2301,7 +2325,7 @@ mod tests {
 
             // no highlight_symbol rendered ever
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 15,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2314,7 +2338,7 @@ mod tests {
 
             // no highlight_symbol rendered because no selection is made
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 15,   // width
                 0,    // spacing
                 None, // selection
@@ -2326,7 +2350,7 @@ mod tests {
             );
             // highlight_symbol rendered because selection is made
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 15,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2339,7 +2363,7 @@ mod tests {
 
             // highlight_symbol always rendered even no selection is made
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 15,   // width
                 0,    // spacing
                 None, // selection
@@ -2352,7 +2376,7 @@ mod tests {
 
             // no highlight_symbol rendered because no selection is made
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 15,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2369,7 +2393,7 @@ mod tests {
         fn insufficient_area_highlight_symbol_and_column_spacing_allocation() {
             // column spacing is prioritized over every other constraint
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 10,   // width
                 1,    // spacing
                 None, // selection
@@ -2380,7 +2404,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 10,   // width
                 1,    // spacing
                 None, // selection
@@ -2400,7 +2424,7 @@ mod tests {
             // column spacing is prioritized when column widths are calculated and last column here
             // ends up with just 1 wide
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 10,   // width
                 1,    // spacing
                 None, // selection
@@ -2413,7 +2437,7 @@ mod tests {
 
             // the following are specification tests
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 9,    // width
                 1,    // spacing
                 None, // selection
@@ -2424,7 +2448,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 8,    // width
                 1,    // spacing
                 None, // selection
@@ -2435,7 +2459,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 7,    // width
                 1,    // spacing
                 None, // selection
@@ -2448,7 +2472,7 @@ mod tests {
 
             let table = Table::default()
                 .rows(vec![Row::new(vec!["ABCDE", "12345"])])
-                .highlight_spacing(HighlightSpacing::Always)
+                .highlight_spacing(TableHighlightSpacing::Always)
                 .flex(Flex::Legacy)
                 .highlight_symbol(">>>")
                 .column_spacing(1);
@@ -2466,7 +2490,7 @@ mod tests {
 
             let table = Table::default()
                 .rows(vec![Row::new(vec!["ABCDE", "12345"])])
-                .highlight_spacing(HighlightSpacing::Always)
+                .highlight_spacing(TableHighlightSpacing::Always)
                 .flex(Flex::Start)
                 .highlight_symbol(">>>")
                 .column_spacing(1);
@@ -2483,7 +2507,7 @@ mod tests {
             assert_eq!(buf, expected);
 
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 10,      // width
                 1,       // spacing
                 Some(0), // selection
@@ -2495,7 +2519,7 @@ mod tests {
             );
 
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 10,      // width
                 1,       // spacing
                 Some(0), // selection
@@ -2507,7 +2531,7 @@ mod tests {
             );
 
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 10,      // width
                 1,       // spacing
                 Some(0), // selection
@@ -2522,7 +2546,7 @@ mod tests {
         #[test]
         fn insufficient_area_highlight_symbol_allocation_with_no_column_spacing() {
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 10,   // width
                 0,    // spacing
                 None, // selection
@@ -2533,7 +2557,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 10,   // width
                 0,    // spacing
                 None, // selection
@@ -2548,7 +2572,7 @@ mod tests {
             // this is because highlight_symbol column is separated _before_ any of the constraint
             // widths are calculated
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 10,   // width
                 0,    // spacing
                 None, // selection
@@ -2559,7 +2583,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::Never,
+                TableHighlightSpacing::Never,
                 10,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2570,7 +2594,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::WhenSelected,
+                TableHighlightSpacing::WhenSelected,
                 10,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2581,7 +2605,7 @@ mod tests {
                 ],
             );
             test_table_with_selection(
-                HighlightSpacing::Always,
+                TableHighlightSpacing::Always,
                 10,      // width
                 0,       // spacing
                 Some(0), // selection
@@ -2742,7 +2766,7 @@ mod tests {
 
     #[rstest]
     #[case(
-        HighlightSpacing::Always,
+        TableHighlightSpacing::Always,
         15,   // width
         1,    // spacing
         None, // selection
@@ -2757,7 +2781,7 @@ mod tests {
             "               ", // row 3
         ])]
     #[case(
-        HighlightSpacing::Always,
+        TableHighlightSpacing::Always,
         15,      // width
         1,       // spacing
         Some(0), // selection
@@ -2772,7 +2796,7 @@ mod tests {
             "               ", // row 3
         ])]
     #[case(
-        HighlightSpacing::WhenSelected,
+        TableHighlightSpacing::WhenSelected,
         15,   // width
         1,    // spacing
         None, // selection
@@ -2787,7 +2811,7 @@ mod tests {
             "               ", // row 3
         ])]
     #[case(
-        HighlightSpacing::WhenSelected,
+        TableHighlightSpacing::WhenSelected,
         15,      // width
         1,       // spacing
         Some(0), // selection
@@ -2802,7 +2826,7 @@ mod tests {
             "               ", // row 3
         ])]
     fn test_table_with_selection_and_column_spans<'line, 'cell, Lines, Cells>(
-        #[case] highlight_spacing: HighlightSpacing,
+        #[case] highlight_spacing: TableHighlightSpacing,
         #[case] columns: u16,
         #[case] spacing: u16,
         #[case] selection: Option<usize>,

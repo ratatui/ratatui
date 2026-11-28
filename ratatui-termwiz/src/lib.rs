@@ -41,7 +41,7 @@
 use std::error::Error;
 use std::io;
 
-use ratatui_core::backend::{Backend, ClearType, WindowSize};
+use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use ratatui_core::buffer::Cell;
 use ratatui_core::layout::{Position, Size};
 use ratatui_core::style::{Color, Modifier, Style};
@@ -185,6 +185,14 @@ impl Backend for TermwizBackend {
                 .add_change(Change::Attribute(AttributeChange::Underline(
                     if cell.modifier.contains(Modifier::UNDERLINED) {
                         Underline::Single
+                    } else if cell.modifier.contains(Modifier::UNDER_CURLED) {
+                        Underline::Curly
+                    } else if cell.modifier.contains(Modifier::DOUBLE_UNDERLINED) {
+                        Underline::Double
+                    } else if cell.modifier.contains(Modifier::UNDER_DOTTED) {
+                        Underline::Dotted
+                    } else if cell.modifier.contains(Modifier::UNDER_DASHED) {
+                        Underline::Dashed
                     } else {
                         Underline::None
                     },
@@ -301,8 +309,9 @@ impl Backend for TermwizBackend {
         self.buffered_terminal.flush().map_err(io::Error::other)?;
         Ok(())
     }
+}
 
-    #[cfg(feature = "scrolling-regions")]
+impl ScrollByRegion for TermwizBackend {
     fn scroll_region_up(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
         // termwiz doesn't have a command to just set the scrolling region. Instead, setting the
         // scrolling region and scrolling are combined. However, this has the side-effect of
@@ -325,7 +334,6 @@ impl Backend for TermwizBackend {
         Ok(())
     }
 
-    #[cfg(feature = "scrolling-regions")]
     fn scroll_region_down(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
         // termwiz doesn't have a command to just set the scrolling region. Instead, setting the
         // scrolling region and scrolling are combined. However, this has the side-effect of
@@ -431,7 +439,11 @@ impl FromTermwiz<Underline> for Modifier {
     fn from_termwiz(value: Underline) -> Self {
         match value {
             Underline::None => Self::empty(),
-            _ => Self::UNDERLINED,
+            Underline::Single => Self::UNDERLINED,
+            Underline::Double => Self::DOUBLE_UNDERLINED,
+            Underline::Curly => Self::UNDER_CURLED,
+            Underline::Dotted => Self::UNDER_DOTTED,
+            Underline::Dashed => Self::UNDER_DASHED,
         }
     }
 }
@@ -787,19 +799,19 @@ mod tests {
             );
             assert_eq!(
                 Modifier::from_termwiz(Underline::Double),
-                Modifier::UNDERLINED
+                Modifier::DOUBLE_UNDERLINED
             );
             assert_eq!(
                 Modifier::from_termwiz(Underline::Curly),
-                Modifier::UNDERLINED
+                Modifier::UNDER_CURLED
             );
             assert_eq!(
                 Modifier::from_termwiz(Underline::Dashed),
-                Modifier::UNDERLINED
+                Modifier::UNDER_DASHED
             );
             assert_eq!(
                 Modifier::from_termwiz(Underline::Dotted),
-                Modifier::UNDERLINED
+                Modifier::UNDER_DOTTED
             );
         }
 

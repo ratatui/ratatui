@@ -19,17 +19,22 @@
 //! `ratatui-calendar` directly if you are building a widget library, or if you want finer-grained
 //! dependencies than the `ratatui` crate gives you.
 //!
+//! Dates are [`jiff::civil::Date`] values from the [jiff] crate. Use [`jiff::civil::date`] to
+//! build one from a year, month and day.
+//!
 //! The calendar previously lived in the `calendar` module of `ratatui-widgets`. It moved to its
 //! own crate because it is the only built-in widget whose public API uses a third-party type (the
 //! date type), and a separate crate lets that dependency change without a breaking release of
 //! `ratatui-widgets`.
+//!
+//! [jiff]: https://crates.io/crates/jiff
 //!
 //! # Installation
 //!
 //! Run the following command to add this crate to your project:
 //!
 //! ```sh
-//! cargo add ratatui-calendar
+//! cargo add ratatui-calendar jiff
 //! ```
 //!
 //! # Usage
@@ -46,23 +51,23 @@
 //! for laying it out with a fixed-size constraint.
 //!
 //! ```rust
+//! use jiff::civil::date;
 //! use ratatui_calendar::{CalendarEventStore, Monthly};
 //! use ratatui_core::buffer::Buffer;
 //! use ratatui_core::layout::Rect;
 //! use ratatui_core::style::{Color, Modifier, Style};
 //! use ratatui_core::widgets::Widget;
 //! use ratatui_widgets::block::Block;
-//! use time::{Date, Month};
 //!
-//! let date = Date::from_calendar_date(2026, Month::November, 1).unwrap();
+//! let november = date(2026, 11, 1);
 //!
 //! let mut events = CalendarEventStore::default();
 //! events.add(
-//!     Date::from_calendar_date(2026, Month::November, 26).unwrap(),
+//!     date(2026, 11, 26),
 //!     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
 //! );
 //!
-//! let calendar = Monthly::new(date, events)
+//! let calendar = Monthly::new(november, events)
 //!     .show_month_header(Style::new().add_modifier(Modifier::BOLD))
 //!     .show_weekdays_header(Style::new().fg(Color::Cyan))
 //!     .show_surrounding(Style::new().fg(Color::DarkGray))
@@ -73,11 +78,27 @@
 //! calendar.render(area, &mut buf);
 //! ```
 //!
-//! See the [calendar example] and the [calendar explorer] for more.
+//! # Examples
+//!
+//! Run these with `cargo run -p ratatui-calendar --example <name>`.
+//!
+//! The main example is [`calendar-explorer`]. It is intentionally the most complex one, to show
+//! off the features: every style option across a whole year, with holidays and recurring events
+//! computed using jiff, and keyboard navigation.
+//!
+//! The smaller examples are easier to start from:
+//!
+//! - [`minimal`]: the current month in a bordered block.
+//! - [`calendar`]: two months side by side with different styles.
+//! - [`time`]: an app that keeps its own dates as `time::Date` and converts them at the boundary.
+//! - [`chrono`]: the same for an app that uses `chrono::NaiveDate`.
 //!
 //! [`Block`]: ratatui_widgets::block::Block
-//! [calendar example]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/calendar.rs
-//! [calendar explorer]: https://github.com/ratatui/ratatui/tree/main/examples/apps/calendar-explorer
+//! [`calendar-explorer`]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/calendar-explorer.rs
+//! [`minimal`]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/minimal.rs
+//! [`calendar`]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/calendar.rs
+//! [`time`]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/time.rs
+//! [`chrono`]: https://github.com/ratatui/ratatui/blob/main/ratatui-calendar/examples/chrono.rs
 //!
 //! # Crate Organization
 //!
@@ -117,16 +138,18 @@ extern crate alloc;
 extern crate std;
 
 use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use hashbrown::HashMap;
+use jiff::ToSpan;
+use jiff::civil::{Date, Weekday};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui_core::style::Style;
 use ratatui_core::text::{Line, Span};
 use ratatui_core::widgets::Widget;
 use ratatui_widgets::block::{Block, BlockExt};
-use time::{Date, Duration};
 
 /// Display a month calendar for the month containing `display_date`
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
@@ -136,7 +159,9 @@ pub struct Monthly<'a, DS: DateStyler> {
     show_surrounding: Option<Style>,
     show_weekday: Option<Style>,
     show_month: Option<Style>,
+    show_week_numbers: Option<Style>,
     default_style: Style,
+    first_day_of_week: Weekday,
     block: Option<Block<'a>>,
 }
 
@@ -149,7 +174,9 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
             show_surrounding: None,
             show_weekday: None,
             show_month: None,
+            show_week_numbers: None,
             default_style: Style::new(),
+            first_day_of_week: Weekday::Sunday,
             block: None,
         }
     }
@@ -192,6 +219,23 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
         self
     }
 
+    /// Display an ISO 8601 week number at the start of each week
+    ///
+    /// Each row is numbered with the ISO week of the Monday in that row. ISO weeks run from Monday
+    /// to Sunday, so the numbers match the rows exactly when weeks start on Monday (see
+    /// [`Monthly::first_day_of_week`]). With the default Sunday start, each row's Sunday belongs
+    /// to the previous ISO week. When the weekday header is shown, it labels the column `Wk`.
+    ///
+    /// `style` accepts any type that is convertible to [`Style`] (e.g. [`Style`], [`Color`], or
+    /// your own type that implements [`Into<Style>`]).
+    ///
+    /// [`Color`]: ratatui_core::style::Color
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub fn show_week_numbers<S: Into<Style>>(mut self, style: S) -> Self {
+        self.show_week_numbers = Some(style.into());
+        self
+    }
+
     /// How to render otherwise unstyled dates
     ///
     /// `style` accepts any type that is convertible to [`Style`] (e.g. [`Style`], [`Color`], or
@@ -201,6 +245,24 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
     #[must_use = "method moves the value of self and returns the modified value"]
     pub fn default_style<S: Into<Style>>(mut self, style: S) -> Self {
         self.default_style = style.into();
+        self
+    }
+
+    /// Start each week on `weekday` instead of Sunday
+    ///
+    /// The weekday header and the day grid both start on this day. For example, use
+    /// [`Weekday::Monday`] for the ISO 8601 week used in much of Europe and Asia.
+    ///
+    /// ```rust
+    /// use jiff::civil::{Weekday, date};
+    /// use ratatui_calendar::{CalendarEventStore, Monthly};
+    ///
+    /// let calendar = Monthly::new(date(2026, 11, 1), CalendarEventStore::default())
+    ///     .first_day_of_week(Weekday::Monday);
+    /// ```
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub const fn first_day_of_week(mut self, weekday: Weekday) -> Self {
+        self.first_day_of_week = weekday;
         self
     }
 
@@ -219,6 +281,9 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
         const DAY_WIDTH: u16 = 2;
 
         let mut width = DAYS_PER_WEEK * (GUTTER_WIDTH + DAY_WIDTH);
+        if self.show_week_numbers.is_some() {
+            width += WEEK_NUMBER_WIDTH;
+        }
         if let Some(block) = &self.block {
             let (left, right) = block.horizontal_space();
             width = width.saturating_add(left).saturating_add(right);
@@ -229,7 +294,7 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
     /// Return the height required to render the calendar.
     #[must_use]
     pub fn height(&self) -> u16 {
-        let mut height = u16::from(sunday_based_weeks(self.display_date))
+        let mut height = u16::from(self.weeks())
             .saturating_add(u16::from(self.show_month.is_some()))
             .saturating_add(u16::from(self.show_weekday.is_some()));
 
@@ -253,7 +318,7 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
     fn format_date(&self, date: Date) -> Span<'_> {
         if date.month() == self.display_date.month() {
             Span::styled(
-                format!("{:2?}", date.day()),
+                format!("{:2}", date.day()),
                 self.default_style.patch(self.events.get_style(date)),
             )
         } else {
@@ -264,7 +329,7 @@ impl<'a, DS: DateStyler> Monthly<'a, DS> {
                         .default_style
                         .patch(s)
                         .patch(self.events.get_style(date));
-                    Span::styled(format!("{:2?}", date.day()), style)
+                    Span::styled(format!("{:2}", date.day()), style)
                 }
             }
         }
@@ -291,6 +356,22 @@ impl<DS: DateStyler> Widget for &Monthly<'_, DS> {
 }
 
 impl<DS: DateStyler> Monthly<'_, DS> {
+    /// The days before the 1st in its first week.
+    fn leading_days(&self) -> i8 {
+        self.display_date
+            .first_of_month()
+            .weekday()
+            .since(self.first_day_of_week)
+    }
+
+    /// How many week rows the month needs: the leading days plus the days of the month, rounded
+    /// up to whole weeks. Both rendering and [`Monthly::height`] use this, so they always agree.
+    fn weeks(&self) -> u8 {
+        let days = u8::try_from(self.leading_days() + self.display_date.days_in_month())
+            .expect("at most 6 leading days plus 31 days");
+        days.div_ceil(7)
+    }
+
     fn render_monthly(&self, area: Rect, buf: &mut Buffer) {
         let layout = Layout::vertical([
             Constraint::Length(self.show_month.is_some().into()),
@@ -301,29 +382,61 @@ impl<DS: DateStyler> Monthly<'_, DS> {
 
         // Draw the month name and year
         if let Some(style) = self.show_month {
-            Line::styled(
-                format!("{} {}", self.display_date.month(), self.display_date.year()),
-                style,
-            )
-            .alignment(Alignment::Center)
-            .render(month_header, buf);
+            let header = self.display_date.strftime("%B %Y").to_string();
+            Line::styled(header, style)
+                .alignment(Alignment::Center)
+                .render(month_header, buf);
         }
 
         // Draw days of week
         if let Some(style) = self.show_weekday {
-            Span::styled(" Su Mo Tu We Th Fr Sa", style).render(days_header, buf);
+            let header: String = self
+                .first_day_of_week
+                .cycle_forward()
+                .take(7)
+                .flat_map(|weekday| [" ", weekday_abbreviation(weekday)])
+                .collect();
+            let mut line = Line::default();
+            if let Some(week_number_style) = self.show_week_numbers {
+                line.push_span(Span::styled("Wk ", week_number_style));
+            }
+            line.push_span(Span::styled(header, style));
+            line.render(days_header, buf);
         }
 
-        // Set the start of the calendar to the Sunday before the 1st (or the sunday of the first)
-        let first_of_month = self.display_date.replace_day(1).unwrap();
-        let offset = Duration::days(first_of_month.weekday().number_days_from_sunday().into());
-        let mut curr_day = first_of_month - offset;
+        // Start the calendar on the first day of the week on or before the 1st. The series ends
+        // early only past the last date jiff supports (9999-12-31).
+        let first_of_month = self.display_date.first_of_month();
+        let leading_days = self.leading_days();
+        let mut days = first_of_month
+            .saturating_sub(leading_days.days())
+            .series(1.day());
+        // `Date::MIN` has no preceding dates to start the series from. Keep its weekday
+        // alignment by rendering those cells as blanks before the first supported date.
+        let mut leading_padding = if first_of_month == Date::MIN {
+            leading_days
+        } else {
+            0
+        };
 
-        let mut y = days_area.y;
-        // go through all the weeks containing a day in the target month.
-        while curr_day.month() != self.display_date.month().next() && y < days_area.bottom() {
-            let mut spans = Vec::with_capacity(14);
-            for i in 0..7 {
+        let weeks = usize::from(self.weeks());
+        for row in days_area.rows().take(weeks) {
+            let week: Vec<Option<Date>> = (0..7)
+                .map(|_| {
+                    if leading_padding > 0 {
+                        leading_padding -= 1;
+                        None
+                    } else {
+                        days.next()
+                    }
+                })
+                .collect();
+            let mut spans = Vec::with_capacity(15);
+            if let Some(style) = self.show_week_numbers {
+                let dates: Vec<Date> = week.iter().flatten().copied().collect();
+                spans.push(week_number(&dates, style));
+            }
+            for (i, &day) in week.iter().enumerate() {
                 // Draw the gutter. Do it here so we can avoid worrying about
                 // styling the ' ' in the format_date method
                 if i == 0 {
@@ -331,29 +444,43 @@ impl<DS: DateStyler> Monthly<'_, DS> {
                 } else {
                     spans.push(Span::styled(" ", self.default_bg()));
                 }
-                spans.push(self.format_date(curr_day));
-                curr_day += Duration::DAY;
+                spans.push(day.map_or_else(
+                    || Span::styled("  ", Style::default()),
+                    |day| self.format_date(day),
+                ));
             }
-            buf.set_line(days_area.x, y, &spans.into(), days_area.width);
-            y += 1;
+            buf.set_line(row.x, row.y, &spans.into(), row.width);
         }
     }
 }
 
-/// Compute how many Sunday-based week rows are needed to render `display_date`.
+/// How many columns the week number takes: two digits and a space.
+const WEEK_NUMBER_WIDTH: u16 = 3;
+
+/// The ISO week number of the Monday in `week`, padded to [`WEEK_NUMBER_WIDTH`].
 ///
-/// Mirrors the rendering logic by taking the difference between the first and last day
-/// Sunday-based week numbers (inclusive).
-fn sunday_based_weeks(display_date: Date) -> u8 {
-    let first_of_month = display_date
-        .replace_day(1)
-        .expect("valid first day of month");
-    let last_of_month = first_of_month
-        .replace_day(first_of_month.month().length(first_of_month.year()))
-        .expect("valid last of month");
-    let first_week = first_of_month.sunday_based_week();
-    let last_week = last_of_month.sunday_based_week();
-    last_week.saturating_sub(first_week) + 1
+/// Every full row has exactly one Monday. A row cut short at the last date jiff supports might
+/// not, and then the column is left blank.
+fn week_number(week: &[Date], style: Style) -> Span<'static> {
+    let monday = week.iter().find(|day| day.weekday() == Weekday::Monday);
+    let text = match monday {
+        Some(monday) => format!("{:2} ", monday.iso_week_date().week()),
+        None => format!("{:1$}", "", usize::from(WEEK_NUMBER_WIDTH)),
+    };
+    Span::styled(text, style)
+}
+
+/// The two-letter English abbreviation for `weekday`, used in the weekday header.
+const fn weekday_abbreviation(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Monday => "Mo",
+        Weekday::Tuesday => "Tu",
+        Weekday::Wednesday => "We",
+        Weekday::Thursday => "Th",
+        Weekday::Friday => "Fr",
+        Weekday::Saturday => "Sa",
+        Weekday::Sunday => "Su",
+    }
 }
 
 /// Provides a method for styling a given date. [Monthly] is generic on this trait, so any type
@@ -376,14 +503,8 @@ impl CalendarEventStore {
     /// [`Color`]: ratatui_core::style::Color
     #[cfg(feature = "std")]
     pub fn today<S: Into<Style>>(style: S) -> Self {
-        use time::OffsetDateTime;
         let mut res = Self::default();
-        res.add(
-            OffsetDateTime::now_local()
-                .unwrap_or_else(|_| OffsetDateTime::now_utc())
-                .date(),
-            style.into(),
-        );
+        res.add(jiff::ZonedDateTime::now().date(), style.into());
         res
     }
 
@@ -434,21 +555,18 @@ impl<DS: DateStyler> AsRef<Self> for Monthly<'_, DS> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
     use ratatui_core::style::{Color, Style};
     use ratatui_widgets::block::{Block, Padding};
     use rstest::rstest;
-    use time::Month;
 
     use super::*;
 
     #[test]
     fn event_store() {
-        let a = (
-            Date::from_calendar_date(2023, Month::January, 1).unwrap(),
-            Style::default(),
-        );
+        let a = (date(2023, 1, 1), Style::default());
         let b = (
-            Date::from_calendar_date(2023, Month::January, 2).unwrap(),
+            date(2023, 1, 2),
             Style::default().bg(Color::Red).fg(Color::Blue),
         );
         let mut s = CalendarEventStore::default();
@@ -466,9 +584,96 @@ mod tests {
         );
     }
 
+    /// The week after 9999-12-31 is past the last date jiff supports, so rendering stops there
+    /// instead of panicking.
+    #[test]
+    fn render_last_supported_month() {
+        let calendar = Monthly::new(date(9999, 12, 1), CalendarEventStore::default())
+            .show_surrounding(Style::default());
+        let area = Rect::new(0, 0, calendar.width(), calendar.height());
+        let mut buf = Buffer::empty(area);
+        calendar.render(area, &mut buf);
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                " 28 29 30  1  2  3  4",
+                "  5  6  7  8  9 10 11",
+                " 12 13 14 15 16 17 18",
+                " 19 20 21 22 23 24 25",
+                " 26 27 28 29 30 31   ",
+            ])
+        );
+    }
+
+    #[test]
+    fn render_week_numbers_monday_start() {
+        let calendar = Monthly::new(date(2026, 11, 1), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday)
+            .show_week_numbers(Style::default())
+            .show_weekdays_header(Style::default())
+            .show_surrounding(Style::default());
+        let area = Rect::new(0, 0, calendar.width(), calendar.height());
+        let mut buf = Buffer::empty(area);
+        calendar.render(area, &mut buf);
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "Wk  Mo Tu We Th Fr Sa Su",
+                "44  26 27 28 29 30 31  1",
+                "45   2  3  4  5  6  7  8",
+                "46   9 10 11 12 13 14 15",
+                "47  16 17 18 19 20 21 22",
+                "48  23 24 25 26 27 28 29",
+                "49  30  1  2  3  4  5  6",
+            ])
+        );
+    }
+
+    /// 2026 has 53 ISO weeks, so the first row of January 2027 is week 53 and the next is week 1.
+    #[test]
+    fn render_week_numbers_across_year_boundary() {
+        let calendar = Monthly::new(date(2027, 1, 1), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday)
+            .show_week_numbers(Style::default());
+        let area = Rect::new(0, 0, calendar.width(), calendar.height());
+        let mut buf = Buffer::empty(area);
+        calendar.render(area, &mut buf);
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "53               1  2  3",
+                " 1   4  5  6  7  8  9 10",
+                " 2  11 12 13 14 15 16 17",
+                " 3  18 19 20 21 22 23 24",
+                " 4  25 26 27 28 29 30 31",
+            ])
+        );
+    }
+
+    /// With Sunday-start weeks, each row is numbered by the ISO week of its Monday.
+    #[test]
+    fn render_week_numbers_sunday_start() {
+        let calendar = Monthly::new(date(2026, 11, 1), CalendarEventStore::default())
+            .show_week_numbers(Style::default())
+            .show_surrounding(Style::default());
+        let area = Rect::new(0, 0, calendar.width(), calendar.height());
+        let mut buf = Buffer::empty(area);
+        calendar.render(area, &mut buf);
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "45   1  2  3  4  5  6  7",
+                "46   8  9 10 11 12 13 14",
+                "47  15 16 17 18 19 20 21",
+                "48  22 23 24 25 26 27 28",
+                "49  29 30  1  2  3  4  5",
+            ])
+        );
+    }
+
     #[test]
     fn monthly_implements_as_ref() {
-        let date = Date::from_calendar_date(2024, Month::January, 1).unwrap();
+        let date = date(2024, 1, 1);
         let calendar = Monthly::new(date, CalendarEventStore::default());
         let _: &Monthly<_> = calendar.as_ref();
     }
@@ -482,10 +687,7 @@ mod tests {
     #[test]
     fn render_in_minimal_buffer() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 1));
-        let calendar = Monthly::new(
-            Date::from_calendar_date(1984, Month::January, 1).unwrap(),
-            CalendarEventStore::default(),
-        );
+        let calendar = Monthly::new(date(1984, 1, 1), CalendarEventStore::default());
         // This should not panic, even if the buffer is too small to render the calendar.
         calendar.render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines([" "]));
@@ -494,24 +696,21 @@ mod tests {
     #[test]
     fn render_in_zero_size_buffer() {
         let mut buffer = Buffer::empty(Rect::ZERO);
-        let calendar = Monthly::new(
-            Date::from_calendar_date(1984, Month::January, 1).unwrap(),
-            CalendarEventStore::default(),
-        );
+        let calendar = Monthly::new(date(1984, 1, 1), CalendarEventStore::default());
         // This should not panic, even if the buffer has zero size.
         calendar.render(buffer.area, &mut buffer);
     }
 
     #[test]
     fn calendar_width_reflects_grid_layout() {
-        let date = Date::from_calendar_date(2023, Month::January, 1).unwrap();
+        let date = date(2023, 1, 1);
         let calendar = Monthly::new(date, CalendarEventStore::default());
         assert_eq!(calendar.width(), 21);
     }
 
     #[test]
     fn calendar_height_counts_weeks_and_headers() {
-        let date = Date::from_calendar_date(2015, Month::February, 1).unwrap();
+        let date = date(2015, 2, 1);
         let base_calendar = Monthly::new(date, CalendarEventStore::default());
         assert_eq!(base_calendar.height(), 4);
 
@@ -524,7 +723,7 @@ mod tests {
     #[test]
     fn calendar_dimensions_examples() {
         // Feb 2015 starts Sunday and spans 4 rows.
-        let feb_2015 = Date::from_calendar_date(2015, Month::February, 1).unwrap();
+        let feb_2015 = date(2015, 2, 1);
         let cal = Monthly::new(feb_2015, CalendarEventStore::default());
         assert_eq!(cal.width(), 21, "4w base width");
         assert_eq!(cal.height(), 4, "Feb 2015 rows");
@@ -540,7 +739,7 @@ mod tests {
         assert_eq!(cal.height(), 9, "Padding grows height");
 
         // Feb 2024 starts Thursday and spans 5 rows.
-        let feb_2024 = Date::from_calendar_date(2024, Month::February, 1).unwrap();
+        let feb_2024 = date(2024, 2, 1);
         let cal = Monthly::new(feb_2024, CalendarEventStore::default());
         assert_eq!(cal.width(), 21, "5w base width");
         assert_eq!(cal.height(), 5, "Feb 2024 rows");
@@ -555,7 +754,7 @@ mod tests {
         assert_eq!(cal.height(), 7, "Border adds 2 rows");
 
         // Apr 2023 starts Saturday and spans 6 rows.
-        let apr_2023 = Date::from_calendar_date(2023, Month::April, 1).unwrap();
+        let apr_2023 = date(2023, 4, 1);
         let cal = Monthly::new(apr_2023, CalendarEventStore::default());
         assert_eq!(cal.width(), 21, "6w base width");
         assert_eq!(cal.height(), 6, "Apr 2023 rows");
@@ -573,16 +772,52 @@ mod tests {
 
     #[test]
     fn sunday_based_weeks_shapes() {
-        let sunday_start =
-            Date::from_calendar_date(2015, Month::February, 11).expect("valid test date");
-        let saturday_start =
-            Date::from_calendar_date(2023, Month::April, 9).expect("valid test date");
-        let leap_year =
-            Date::from_calendar_date(2024, Month::February, 29).expect("valid test date");
+        let sunday_start = Monthly::new(date(2015, 2, 11), CalendarEventStore::default());
+        let saturday_start = Monthly::new(date(2023, 4, 9), CalendarEventStore::default());
+        let leap_year = Monthly::new(date(2024, 2, 29), CalendarEventStore::default());
 
-        assert_eq!(sunday_based_weeks(sunday_start), 4);
-        assert_eq!(sunday_based_weeks(saturday_start), 6);
-        assert_eq!(sunday_based_weeks(leap_year), 5);
+        assert_eq!(sunday_start.weeks(), 4);
+        assert_eq!(saturday_start.weeks(), 6);
+        assert_eq!(leap_year.weeks(), 5);
+    }
+
+    #[test]
+    fn monday_based_weeks_shapes() {
+        // February 2015 starts on a Sunday, so it needs a fifth row when weeks start on Monday.
+        let sunday_start = Monthly::new(date(2015, 2, 11), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday);
+        // April 2023 starts on a Saturday.
+        let saturday_start = Monthly::new(date(2023, 4, 9), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday);
+        // June 2026 starts on a Monday.
+        let monday_start = Monthly::new(date(2026, 6, 1), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday);
+
+        assert_eq!(sunday_start.weeks(), 5);
+        assert_eq!(saturday_start.weeks(), 5);
+        assert_eq!(monday_start.weeks(), 5);
+    }
+
+    #[test]
+    fn render_monday_start() {
+        let calendar = Monthly::new(date(2015, 2, 1), CalendarEventStore::default())
+            .first_day_of_week(Weekday::Monday)
+            .show_weekdays_header(Style::default())
+            .show_surrounding(Style::default());
+        let area = Rect::new(0, 0, calendar.width(), calendar.height());
+        let mut buf = Buffer::empty(area);
+        calendar.render(area, &mut buf);
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                " Mo Tu We Th Fr Sa Su",
+                " 26 27 28 29 30 31  1",
+                "  2  3  4  5  6  7  8",
+                "  9 10 11 12 13 14 15",
+                " 16 17 18 19 20 21 22",
+                " 23 24 25 26 27 28  1",
+            ])
+        );
     }
 
     #[rstest]
@@ -600,10 +835,7 @@ mod tests {
         let buffer_area = Rect::new(10, 10, 30, 8);
         let mut buf = Buffer::filled(buffer_area, ratatui_core::buffer::Cell::new("x"));
         let expected = buf.clone();
-        let calendar = Monthly::new(
-            Date::from_calendar_date(2026, Month::October, 8).expect("valid date"),
-            CalendarEventStore::default(),
-        );
+        let calendar = Monthly::new(date(2026, 10, 8), CalendarEventStore::default());
         calendar.render(area, &mut buf);
         assert_eq!(buf, expected, "rendering into {area:?}");
     }
@@ -613,10 +845,7 @@ mod tests {
         let area = Rect::new(10, 10, 30, 8);
         let mut buf = Buffer::empty(area);
         let mut expected = Buffer::empty(area);
-        let widget = Monthly::new(
-            Date::from_calendar_date(2026, Month::October, 8).expect("valid date"),
-            CalendarEventStore::default(),
-        );
+        let widget = Monthly::new(date(2026, 10, 8), CalendarEventStore::default());
         (&widget).render(Rect::new(9, 9, 40, 10), &mut buf);
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
@@ -627,10 +856,7 @@ mod tests {
     fn render_calendar_stays_within_requested_rows() {
         let buffer_area = Rect::new(10, 10, 30, 8);
         let mut buf = Buffer::filled(buffer_area, ratatui_core::buffer::Cell::new("x"));
-        let calendar = Monthly::new(
-            Date::from_calendar_date(2026, Month::October, 8).expect("valid date"),
-            CalendarEventStore::default(),
-        );
+        let calendar = Monthly::new(date(2026, 10, 8), CalendarEventStore::default());
         calendar.render(Rect::new(10, 11, 30, 1), &mut buf);
         assert_ne!(buf[(11, 11)].symbol(), "x");
         for y in [10, 12, 13, 14, 15, 16, 17] {
