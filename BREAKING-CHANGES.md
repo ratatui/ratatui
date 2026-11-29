@@ -24,6 +24,7 @@ This is a quick summary of the sections below:
     that implements the new `ScrollByRegion` trait
   - `HighlightSpacing` is split into `ListHighlightSpacing` and `TableHighlightSpacing`
   - `Paragraph::scroll` now accepts `(usize, usize)` instead of `(u16, u16)`
+  - `Line` and `Text` can no longer be built with struct literals
 - [v0.30.1](#v0301)
   - Adding `AsRef` impls for widgets may affect type inference in rare cases
   - MSRV is now 1.88.0
@@ -384,6 +385,33 @@ If you convert a `usize` to `u16`, pass the `usize` directly. Otherwise, store t
 For signed offsets, use `usize::try_from(offset).unwrap_or(0)`. Casting a negative value with
 `as usize` gives a very large offset. Integer variables without an explicit type are now inferred as
 `usize`, so a type error may appear away from the `scroll` call.
+
+### `Line` and `Text` can no longer be built with struct literals
+
+`Line` and `Text` have a new private `overflow` field, set with `Line::overflow` and
+`Text::overflow`. Code outside `ratatui-core` can no longer build either type with struct literal
+syntax, including `..Default::default()`. Use the constructors and setters instead:
+
+```diff
+- let line = Line {
+-     spans: vec![Span::raw("Hello")],
+-     style: Style::new().bold(),
+-     alignment: Some(Alignment::Center),
+- };
++ let line = Line::from(vec![Span::raw("Hello")])
++     .style(Style::new().bold())
++     .centered();
+
+- let text = Text {
+-     lines: vec![line],
+-     ..Default::default()
+- };
++ let text = Text::from(vec![line]);
+```
+
+The `spans`, `style`, `alignment`, and `lines` fields are still public, so reading and assigning
+them works as before. Patterns that list every field, such as `let Line { spans, style, alignment }
+= line`, need a trailing `..`: `let Line { spans, .. } = line`.
 
 ## [v0.30.1](https://github.com/ratatui/ratatui/releases/tag/ratatui-v0.30.1)
 

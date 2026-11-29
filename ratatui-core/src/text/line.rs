@@ -1,18 +1,20 @@
 #![deny(missing_docs)]
 #![warn(clippy::pedantic, clippy::nursery, clippy::arithmetic_side_effects)]
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_truncate::UnicodeTruncateStr;
 use unicode_width::UnicodeWidthStr;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, CellWidth};
 use crate::layout::{Alignment, Rect};
 use crate::style::{Style, Styled};
-use crate::text::{Span, StyledGrapheme, Text};
+use crate::text::{Overflow, Span, StyledGrapheme, Text};
 use crate::widgets::Widget;
 
 /// A line of text, consisting of one or more [`Span`]s.
@@ -58,6 +60,7 @@ use crate::widgets::Widget;
 /// - [`Line::left_aligned`] sets the alignment of the line to [`Alignment::Left`].
 /// - [`Line::centered`] sets the alignment of the line to [`Alignment::Center`].
 /// - [`Line::right_aligned`] sets the alignment of the line to [`Alignment::Right`].
+/// - [`Line::overflow`] sets what the line shows where it is cut off.
 ///
 /// # Iteration Methods
 ///
@@ -138,6 +141,20 @@ use crate::widgets::Widget;
 /// let line = Line::from("Hello world!").right_aligned();
 /// ```
 ///
+/// ## Truncating Lines
+///
+/// When a line is wider than the area it is rendered in, the alignment decides which side is cut
+/// off: a left-aligned line loses its end, a right-aligned line loses its start, and a centered
+/// line loses both. By default the line is cut without a marker. Set an [`Overflow`] to draw a
+/// marker such as `…` where the line is cut off.
+///
+/// ```rust
+/// use ratatui_core::text::{Line, Overflow};
+///
+/// let line = Line::from("Hello world!").overflow(Overflow::Ellipsis);
+/// let line = Line::from("Hello world!").overflow(Overflow::Custom("...".into()));
+/// ```
+///
 /// ## Rendering Lines
 ///
 /// `Line` implements the [`Widget`] trait, which means it can be rendered to a [`Buffer`].
@@ -198,6 +215,11 @@ pub struct Line<'a> {
 
     /// The spans that make up this line of text.
     pub spans: Vec<Span<'a>>,
+
+    /// What to show where the line is cut off. `None` uses the overflow of the parent widget.
+    ///
+    /// Boxed so that lines that don't set an overflow stay small.
+    overflow: Option<Box<Overflow<'a>>>,
 }
 
 impl fmt::Debug for Line<'_> {
@@ -219,11 +241,15 @@ impl fmt::Debug for Line<'_> {
         }
         self.style.fmt_stylize(f)?;
         match self.alignment {
-            Some(Alignment::Left) => write!(f, ".left_aligned()"),
-            Some(Alignment::Center) => write!(f, ".centered()"),
-            Some(Alignment::Right) => write!(f, ".right_aligned()"),
-            None => Ok(()),
+            Some(Alignment::Left) => f.write_str(".left_aligned()")?,
+            Some(Alignment::Center) => f.write_str(".centered()")?,
+            Some(Alignment::Right) => f.write_str(".right_aligned()")?,
+            None => {}
         }
+        if let Some(overflow) = &self.overflow {
+            write!(f, ".overflow(Overflow::{overflow:?})")?;
+        }
+        Ok(())
     }
 }
 
@@ -457,6 +483,49 @@ impl<'a> Line<'a> {
         self.alignment(Alignment::Right)
     }
 
+    /// Sets what this line shows where it is cut off because it is wider than its area.
+    ///
+    /// The alignment decides which side is cut off: a left-aligned line loses its end, a
+    /// right-aligned line loses its start, and a centered line loses both. See [`Overflow`] for the
+    /// available markers and how they are styled.
+    ///
+    /// Defaults to the overflow of the parent [`Text`], which is [`Overflow::Clip`] unless set with
+    /// [`Text::overflow`]. A line rendered on its own is clipped by default.
+    ///
+    /// The overflow applies when the line is rendered with its [`Widget`] implementation, on its
+    /// own or as part of a [`Text`]. Widgets that lay out text themselves, such as `Paragraph`,
+    /// ignore it.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use ratatui_core::buffer::Buffer;
+    /// use ratatui_core::layout::Rect;
+    /// use ratatui_core::text::{Line, Overflow};
+    /// use ratatui_core::widgets::Widget;
+    ///
+    /// let line = Line::from("Hello world!").overflow(Overflow::Ellipsis);
+    /// let mut buf = Buffer::empty(Rect::new(0, 0, 8, 3));
+    /// line.clone()
+    ///     .left_aligned()
+    ///     .render(Rect::new(0, 0, 8, 1), &mut buf);
+    /// line.clone()
+    ///     .centered()
+    ///     .render(Rect::new(0, 1, 8, 1), &mut buf);
+    /// line.right_aligned().render(Rect::new(0, 2, 8, 1), &mut buf);
+    /// assert_eq!(
+    ///     buf,
+    ///     Buffer::with_lines(["Hello w…", "…lo wor…", "… world!"])
+    /// );
+    /// ```
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub fn overflow(self, overflow: Overflow<'a>) -> Self {
+        Self {
+            overflow: Some(Box::new(overflow)),
+            ..self
+        }
+    }
+
     /// Returns the width of the underlying string.
     ///
     /// # Examples
@@ -600,8 +669,8 @@ impl<'a> Line<'a> {
     ///
     /// Use this when a line needs to outlive the data it borrows from, for example to store styled
     /// text in your app state without adding a lifetime parameter, or to send it to another
-    /// thread. Each span is converted with [`Span::into_owned`]. The style and alignment of the
-    /// line and of each span are kept.
+    /// thread. Each span is converted with [`Span::into_owned`]. The style, alignment, and
+    /// overflow of the line and the style of each span are kept.
     ///
     /// [`Clone`] does not do this: a cloned `Line<'a>` still borrows its content and keeps the
     /// `'a` lifetime.
@@ -631,6 +700,9 @@ impl<'a> Line<'a> {
             style: self.style,
             alignment: self.alignment,
             spans: self.spans.into_iter().map(Span::into_owned).collect(),
+            overflow: self
+                .overflow
+                .map(|overflow| Box::new(overflow.into_owned())),
         }
     }
 }
@@ -719,10 +791,10 @@ where
 
 /// Creates a `Line` that borrows its content from another `Line`.
 ///
-/// The new line keeps the style and alignment of the original line. It allocates a new `Vec` of
-/// spans, but each span borrows its content from the original (see the `From<&Span>` impl on
-/// [`Span`]), so no string data is copied. This is cheaper than [`Clone::clone`] when the original
-/// line owns its span strings.
+/// The new line keeps the style, alignment, and overflow of the original line. It allocates a new
+/// `Vec` of spans, but each span borrows its content from the original (see the `From<&Span>` impl
+/// on [`Span`]), so no string data is copied. This is cheaper than [`Clone::clone`] when the
+/// original line owns its span strings.
 ///
 /// # Examples
 ///
@@ -752,6 +824,10 @@ impl<'b, 'a: 'b> From<&'b Line<'a>> for Line<'b> {
             style: line.style,
             alignment: line.alignment,
             spans: line.spans.iter().map(Span::from).collect(),
+            overflow: line
+                .overflow
+                .as_deref()
+                .map(|overflow| Box::new(overflow.into())),
         }
     }
 }
@@ -819,18 +895,19 @@ impl Widget for Line<'_> {
 
 impl Widget for &Line<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        self.render_with_alignment(area, buf, None);
+        self.render_with_alignment(area, buf, None, &Overflow::Clip);
     }
 }
 
 impl Line<'_> {
     /// An internal implementation method for `Widget::render` that allows the parent widget to
-    /// define a default alignment, to be used if `Line::alignment` is `None`.
+    /// define a default alignment and overflow, to be used if the line does not set its own.
     pub(crate) fn render_with_alignment(
         &self,
         area: Rect,
         buf: &mut Buffer,
         parent_alignment: Option<Alignment>,
+        parent_overflow: &Overflow,
     ) {
         let area = area.intersection(buf.area);
         if area.is_empty() {
@@ -856,75 +933,149 @@ impl Line<'_> {
             };
             let indent_width = u16::try_from(indent_width).unwrap_or(u16::MAX);
             let area = area.indent_x(indent_width);
-            render_spans(&self.spans, area, buf, 0);
+            render_spans(&self.spans, area, buf, 0, None, None);
         } else {
-            // There is not enough space to render the whole line. As the right side is truncated by
-            // the area width, only truncate the left.
+            // There is not enough space to render the whole line. The alignment decides how many
+            // columns to skip at the start, and the area width cuts off the end.
             let skip_width = match alignment {
                 Some(Alignment::Center) => (line_width.saturating_sub(area_width)) / 2,
                 Some(Alignment::Right) => line_width.saturating_sub(area_width),
                 Some(Alignment::Left) | None => 0,
             };
-            render_spans(&self.spans, area, buf, skip_width);
+            let window_end = skip_width.saturating_add(area_width);
+            let marker = self.overflow.as_deref().unwrap_or(parent_overflow).marker();
+            let marker_width = marker.as_ref().map_or(0, Span::width);
+            // Each marker takes the style of the column it covers next to the visible text.
+            let start_column = skip_width.saturating_add(marker_width.saturating_sub(1));
+            let end_column = window_end.saturating_sub(marker_width.max(1));
+            let start_marker = marker
+                .as_ref()
+                .filter(|_| skip_width > 0)
+                .map(|marker| marker_over(marker, &self.spans, start_column));
+            let end_marker = marker
+                .as_ref()
+                .filter(|_| window_end < line_width)
+                .map(|marker| marker_over(marker, &self.spans, end_column));
+            render_spans(&self.spans, area, buf, skip_width, start_marker, end_marker);
         }
     }
 }
 
-/// Renders all the spans of the line that should be visible.
-fn render_spans(spans: &[Span], mut area: Rect, buf: &mut Buffer, span_skip_width: usize) {
-    for (span, span_width, offset) in spans_after_width(spans, span_skip_width) {
-        area = area.indent_x(offset);
+/// Styles an overflow marker that is drawn over the given column of the line, so that it takes the
+/// style of the text it replaces.
+fn marker_over<'a>(marker: &'a Span, spans: &[Span], column: usize) -> Span<'a> {
+    let mut span_end = 0usize;
+    let replaced_style = spans
+        .iter()
+        .find(|span| {
+            span_end = span_end.saturating_add(span.width());
+            span_end > column
+        })
+        .map_or_else(Style::default, |span| span.style);
+    Span::styled(marker.content.as_ref(), replaced_style.patch(marker.style))
+}
+
+/// Renders the part of the line that starts `skip_width` columns in and fits in `area`, with an
+/// optional marker before and after it.
+///
+/// The markers take the place of the outermost columns of the area. When a wide grapheme next to a
+/// marker does not fit, it is left out and the marker stays next to the remaining text, so the
+/// empty columns end up between the marker and the edge of the area.
+fn render_spans(
+    spans: &[Span],
+    area: Rect,
+    buf: &mut Buffer,
+    skip_width: usize,
+    start_marker: Option<Span>,
+    end_marker: Option<Span>,
+) {
+    let start_width = start_marker.as_ref().map_or(0, Span::width);
+    let end_width = end_marker.as_ref().map_or(0, Span::width);
+    // Without an end marker, the edge of the area cuts off the end of the text.
+    let text_width = end_marker
+        .as_ref()
+        .map(|_| usize::from(area.width).saturating_sub(start_width.saturating_add(end_width)));
+    let mut visible =
+        spans_in_window(spans, skip_width.saturating_add(start_width), text_width).peekable();
+    let gap = visible.peek().map_or(0, |&(_, _, gap)| gap);
+
+    let mut area = area.indent_x(u16::try_from(gap).unwrap_or(u16::MAX));
+    let start = start_marker.map(|marker| (marker, start_width));
+    let text = visible.map(|(span, width, _)| (span, width));
+    let end = end_marker.map(|marker| (marker, end_width));
+    for (span, width) in start.into_iter().chain(text).chain(end) {
         if area.is_empty() {
             break;
         }
         span.render(area, buf);
-        let span_width = u16::try_from(span_width).unwrap_or(u16::MAX);
-        area = area.indent_x(span_width);
+        area = area.indent_x(u16::try_from(width).unwrap_or(u16::MAX));
     }
 }
 
-/// Returns an iterator over the spans that lie after a given skip width from the start of the
-/// `Line` (including a partially visible span if the `skip_width` lands within a span).
-fn spans_after_width<'a>(
+/// Returns the spans that are visible in a window that starts `skip_width` columns into the line
+/// and is `max_width` columns wide, or unbounded if `max_width` is `None`.
+///
+/// Each item holds a span, its width, and the number of columns to leave empty before it. A wide
+/// grapheme that is only partly inside the window is left out. At the start of the window, this
+/// leaves empty columns before the first span. At the end, the window is left partly empty.
+fn spans_in_window<'a>(
     spans: &'a [Span],
-    mut skip_width: usize,
-) -> impl Iterator<Item = (Span<'a>, usize, u16)> {
+    skip_width: usize,
+    max_width: Option<usize>,
+) -> impl Iterator<Item = (Span<'a>, usize, usize)> {
     spans
         .iter()
-        .map(|span| (span, span.width()))
-        // Filter non visible spans out.
-        .filter_map(move |(span, span_width)| {
-            // Ignore spans that are completely before the offset. Decrement `span_skip_width` by
-            // the span width until we find a span that is partially or completely visible.
-            if skip_width >= span_width {
-                skip_width = skip_width.saturating_sub(span_width);
+        .scan((skip_width, max_width), |(skip_width, room), span| {
+            if *room == Some(0) {
                 return None;
             }
-
-            // Apply the skip from the start of the span, not the end as the end will be trimmed
-            // when rendering the span to the buffer.
-            let available_width = span_width.saturating_sub(skip_width);
-            skip_width = 0; // ensure the next span is rendered in full
-            Some((span, span_width, available_width))
-        })
-        .map(|(span, span_width, available_width)| {
-            if span_width <= available_width {
-                return (Span::from(span), span_width, 0u16);
+            let span_width = span.width();
+            if *skip_width >= span_width {
+                *skip_width = skip_width.saturating_sub(span_width);
+                return Some(None);
             }
-            // Span is only partially visible. As the end is truncated by the area width, only
-            // truncate the start of the span.
-            let (content, actual_width) = span.content.unicode_truncate_start(available_width);
 
-            // When the first grapheme of the span was truncated, start rendering from a position
-            // that takes that into account by indenting the start of the area
-            let first_grapheme_offset = available_width.saturating_sub(actual_width);
-            let first_grapheme_offset = u16::try_from(first_grapheme_offset).unwrap_or(u16::MAX);
-            (
-                Span::styled(content, span.style),
-                actual_width,
-                first_grapheme_offset,
-            )
+            let mut content = span.content.as_ref();
+            let mut width = span_width;
+            let mut gap = 0;
+            if *skip_width > 0 {
+                let visible_width = span_width.saturating_sub(*skip_width);
+                (content, width) = content.unicode_truncate_start(visible_width);
+                gap = visible_width.saturating_sub(width);
+                *skip_width = 0;
+            }
+            if let Some(room) = room {
+                let (visible, visible_width) = truncate_end(content, room.saturating_sub(gap));
+                *room = if visible.len() < content.len() {
+                    0
+                } else {
+                    room.saturating_sub(gap.saturating_add(visible_width))
+                };
+                (content, width) = (visible, visible_width);
+            }
+            Some(Some((Span::styled(content, span.style), width, gap)))
         })
+        .flatten()
+}
+
+/// Cuts `content` after the last grapheme that fits in `max_width` columns, returning the kept
+/// content and the columns it covers.
+///
+/// Graphemes are measured the way [`Span`] renders them: control characters take no space and
+/// other graphemes take their cell width.
+fn truncate_end(content: &str, max_width: usize) -> (&str, usize) {
+    let mut width = 0usize;
+    for (index, grapheme) in content.grapheme_indices(true) {
+        if grapheme.contains(char::is_control) {
+            continue;
+        }
+        let next_width = width.saturating_add(usize::from(grapheme.cell_width()));
+        if next_width > max_width {
+            return (content.get(..index).unwrap_or_default(), width);
+        }
+        width = next_width;
+    }
+    (content, width)
 }
 
 /// A trait for converting a value to a [`Line`].
@@ -1215,6 +1366,7 @@ mod tests {
                 spans: vec![Span::raw("Red"), Span::raw("blue").blue()],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             },
         );
     }
@@ -1223,11 +1375,7 @@ mod tests {
     fn add_line() {
         assert_eq!(
             Line::raw("Red").red() + Line::raw("Blue").blue(),
-            Text {
-                lines: vec![Line::raw("Red").red(), Line::raw("Blue").blue()],
-                style: Style::default(),
-                alignment: None,
-            }
+            Text::from(vec![Line::raw("Red").red(), Line::raw("Blue").blue()])
         );
     }
 
@@ -1241,6 +1389,7 @@ mod tests {
                 spans: vec![Span::raw("Red"), Span::raw("Blue").blue()],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             },
         );
     }
@@ -1388,6 +1537,39 @@ mod tests {
         assert_eq!(owned.spans[0].content.as_ptr(), ptr);
     }
 
+    #[test]
+    fn overflow() {
+        assert_eq!(Line::from("Hello").overflow, None);
+        let line = Line::from("Hello").overflow(Overflow::Ellipsis);
+        assert_eq!(line.overflow.as_deref(), Some(&Overflow::Ellipsis));
+    }
+
+    #[test]
+    fn into_owned_keeps_overflow() {
+        let marker = String::from(">");
+        let line = Line::from("Hello").overflow(Overflow::Custom(marker.as_str().red()));
+
+        let owned: Line<'static> = line.into_owned();
+        drop(marker);
+
+        assert_eq!(
+            owned.overflow.as_deref(),
+            Some(&Overflow::Custom(">".red()))
+        );
+    }
+
+    #[test]
+    fn from_ref_line_borrows_overflow() {
+        let stored =
+            Line::from("Hello").overflow(Overflow::Custom(Span::raw(String::from(">")).red()));
+        let line = Line::from(&stored);
+        assert_eq!(line, stored);
+        let Some(Overflow::Custom(marker)) = line.overflow.as_deref() else {
+            panic!("expected a custom marker, got {:?}", line.overflow);
+        };
+        assert!(matches!(marker.content, Cow::Borrowed(_)));
+    }
+
     mod style {
         use super::*;
 
@@ -1472,12 +1654,12 @@ mod tests {
         }
 
         #[test]
-        fn spans_after_width_borrows_owned_content() {
+        fn spans_in_window_borrows_owned_content() {
             let line = Line::from(vec![
                 Span::from(String::from("Hello ")).red(),
                 Span::from(String::from("world!")).bold(),
             ]);
-            let visible: Vec<_> = spans_after_width(&line.spans, 0).collect();
+            let visible: Vec<_> = spans_in_window(&line.spans, 0, Some(line.width())).collect();
             assert_eq!(visible.len(), line.spans.len());
             for ((span, _, _), stored_span) in visible.iter().zip(&line.spans) {
                 let Cow::Borrowed(content) = span.content else {
@@ -1822,6 +2004,217 @@ mod tests {
             Line::from("Hello\nworld!").render(Rect::new(0, 0, 11, 1), &mut buf);
             assert_eq!(buf, Buffer::with_lines(["Helloworld!"]));
         }
+
+        #[rstest]
+        #[case::clip_left(Overflow::Clip, Alignment::Left, "Hello ")]
+        #[case::clip_center(Overflow::Clip, Alignment::Center, "llo wo")]
+        #[case::clip_right(Overflow::Clip, Alignment::Right, " world")]
+        #[case::ellipsis_left(Overflow::Ellipsis, Alignment::Left, "Hello…")]
+        #[case::ellipsis_center(Overflow::Ellipsis, Alignment::Center, "…lo w…")]
+        #[case::ellipsis_right(Overflow::Ellipsis, Alignment::Right, "…world")]
+        #[case::custom_left(Overflow::Custom("..".into()), Alignment::Left, "Hell..")]
+        #[case::custom_center(Overflow::Custom("..".into()), Alignment::Center, "..o ..")]
+        #[case::custom_right(Overflow::Custom("..".into()), Alignment::Right, "..orld")]
+        fn render_overflow(
+            #[case] overflow: Overflow,
+            #[case] alignment: Alignment,
+            #[case] expected: &str,
+        ) {
+            let line = Line::from("Hello world")
+                .alignment(alignment)
+                .overflow(overflow);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 6, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
+
+        #[rstest]
+        fn render_overflow_when_line_fits(
+            #[values(Alignment::Left, Alignment::Center, Alignment::Right)] alignment: Alignment,
+        ) {
+            let line = Line::from("Hello")
+                .alignment(alignment)
+                .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 5, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines(["Hello"]));
+        }
+
+        #[rstest]
+        #[case::left_1(Alignment::Left, 1, "…")]
+        #[case::center_1(Alignment::Center, 1, "…")]
+        #[case::right_1(Alignment::Right, 1, "…")]
+        #[case::left_2(Alignment::Left, 2, "H…")]
+        #[case::center_2(Alignment::Center, 2, "……")]
+        #[case::right_2(Alignment::Right, 2, "…d")]
+        fn render_overflow_in_narrow_area(
+            #[case] alignment: Alignment,
+            #[case] buf_width: u16,
+            #[case] expected: &str,
+        ) {
+            let line = Line::from("Hello world")
+                .alignment(alignment)
+                .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, buf_width, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
+
+        #[rstest]
+        fn render_overflow_cuts_marker_wider_than_area(
+            #[values(Alignment::Left, Alignment::Center, Alignment::Right)] alignment: Alignment,
+        ) {
+            let line = Line::from("Hello world")
+                .alignment(alignment)
+                .overflow(Overflow::Custom(">>>".into()));
+            let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([">>"]));
+        }
+
+        #[test]
+        fn render_overflow_takes_style_of_replaced_text() {
+            let line = hello_world().overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 3));
+            line.clone().render(Rect::new(0, 0, 8, 1), &mut buf);
+            line.clone()
+                .right_aligned()
+                .render(Rect::new(0, 1, 8, 1), &mut buf);
+            line.render(Rect::new(0, 2, 7, 1), &mut buf);
+            let mut expected = Buffer::with_lines(["Hello w…", "… world!", "Hello … "]);
+            expected.set_style(Rect::new(0, 0, 8, 2), ITALIC);
+            expected.set_style(Rect::new(0, 2, 7, 1), ITALIC);
+            expected.set_style(Rect::new(0, 0, 6, 1), BLUE);
+            expected.set_style(Rect::new(6, 0, 2, 1), GREEN);
+            expected.set_style(Rect::new(0, 1, 2, 1), BLUE);
+            expected.set_style(Rect::new(2, 1, 6, 1), GREEN);
+            expected.set_style(Rect::new(0, 2, 6, 1), BLUE);
+            expected.set_style(Rect::new(6, 2, 1, 1), GREEN);
+            assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_overflow_patches_custom_marker_style() {
+            let marker = Span::styled("…", Style::new().red().bold());
+            let line = hello_world().overflow(Overflow::Custom(marker));
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+            line.render(buf.area, &mut buf);
+            let mut expected = Buffer::with_lines(["Hello w…"]);
+            expected.set_style(expected.area, ITALIC);
+            expected.set_style(Rect::new(0, 0, 6, 1), BLUE);
+            expected.set_style(Rect::new(6, 0, 2, 1), GREEN);
+            expected.set_style(Rect::new(7, 0, 1, 1), Style::new().red().bold());
+            assert_eq!(buf, expected);
+        }
+
+        /// A wide grapheme that does not fit next to the marker is left out. The marker stays next
+        /// to the text, and the empty column ends up between the marker and the edge of the area.
+        #[rstest]
+        #[case::left_5(Alignment::Left, 5, "1234…")]
+        #[case::left_6(Alignment::Left, 6, "1234… ")]
+        #[case::left_7(Alignment::Left, 7, "1234🦀…")]
+        #[case::right_5(Alignment::Right, 5, "…7890")]
+        #[case::right_6(Alignment::Right, 6, " …7890")]
+        #[case::right_7(Alignment::Right, 7, "…🦀7890")]
+        fn render_overflow_next_to_emoji(
+            #[case] alignment: Alignment,
+            #[case] buf_width: u16,
+            #[case] expected: &str,
+        ) {
+            let line = Line::from("1234🦀7890")
+                .alignment(alignment)
+                .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, buf_width, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
+
+        #[rstest]
+        #[case::center_4(4, " …c…")]
+        #[case::center_5(5, "…🦀c…")]
+        #[case::center_6(6, "…🦀cd…")]
+        fn render_overflow_centered_next_to_emoji(#[case] buf_width: u16, #[case] expected: &str) {
+            let line = Line::from("ab🦀cdef")
+                .centered()
+                .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, buf_width, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
+
+        /// The columns left empty by a wide grapheme that does not fit keep their previous content.
+        #[rstest]
+        #[case::left(Alignment::Left, "Xa…XX")]
+        #[case::center(Alignment::Center, "X…b…X")]
+        #[case::right(Alignment::Right, "XX…dX")]
+        fn render_overflow_away_from_0x0(#[case] alignment: Alignment, #[case] expected: &str) {
+            let line = Line::from(vec![Span::raw("a🦀b"), Span::raw("c🦀d")])
+                .alignment(alignment)
+                .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::filled(Rect::new(0, 0, 5, 1), Cell::new("X"));
+            line.render(Rect::new(1, 0, 3, 1), &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
+
+        /// Lines without a marker are cut by the edge of the area, the same way `Span` renders
+        /// them, so control characters take no space.
+        #[test]
+        fn render_truncates_line_with_control_characters() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+            Line::from("Hi:\tworld!").render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines(["Hi:world"]));
+        }
+
+        #[test]
+        fn render_overflow_with_control_characters() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 5, 1));
+            Line::from("a\tbcdefg")
+                .overflow(Overflow::Ellipsis)
+                .render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines(["abcd…"]));
+        }
+
+        /// Lam-alef is one column as a string but two as graphemes. Cutting it must not panic.
+        #[rstest]
+        fn render_truncates_lam_alef(
+            #[values(Overflow::Clip, Overflow::Ellipsis)] overflow: Overflow,
+        ) {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+            Line::from("لالالا")
+                .overflow(overflow)
+                .render(buf.area, &mut buf);
+        }
+
+        #[test]
+        fn render_overflow_wide_marker_takes_style_next_to_text() {
+            let line = Line::from(vec!["Hello".blue(), " world".green()])
+                .overflow(Overflow::Custom("..".into()));
+            let mut buf = Buffer::empty(Rect::new(0, 0, 6, 1));
+            line.render(buf.area, &mut buf);
+            let mut expected = Buffer::with_lines(["Hell.."]);
+            expected.set_style(expected.area, Style::new().blue());
+            assert_eq!(buf, expected);
+        }
+
+        #[rstest]
+        #[case::left(Alignment::Left, 33, "This is some content with a some…")]
+        #[case::right(Alignment::Right, 32, "…orribly long Line over u16::MAX")]
+        fn render_overflow_very_long_line(
+            #[case] alignment: Alignment,
+            #[case] buf_width: u16,
+            #[case] expected: &str,
+        ) {
+            let part = "This is some content with a somewhat long width to be repeated over and over again to create horribly long Line over u16::MAX";
+            let factor = usize::from(u16::MAX).div_ceil(part.len()).saturating_add(1);
+            let line = Line::from(vec![Span::raw(part); factor])
+                .alignment(alignment)
+                .overflow(Overflow::Ellipsis);
+            assert!(line.width() > usize::from(u16::MAX));
+
+            let mut buf = Buffer::empty(Rect::new(0, 0, buf_width, 1));
+            line.render(buf.area, &mut buf);
+            assert_eq!(buf, Buffer::with_lines([expected]));
+        }
     }
 
     mod iterators {
@@ -1952,6 +2345,14 @@ mod tests {
     #[case::right_aligned(
         Line::from("Hello, world!").right_aligned(),
         r#"Line::from("Hello, world!").right_aligned()"#
+    )]
+    #[case::overflow(
+        Line::from("Hello, world!").overflow(Overflow::Ellipsis),
+        r#"Line::from("Hello, world!").overflow(Overflow::Ellipsis)"#
+    )]
+    #[case::centered_custom_overflow(
+        Line::from("Hello, world!").centered().overflow(Overflow::Custom(">".red())),
+        r#"Line::from("Hello, world!").centered().overflow(Overflow::Custom(Span::from(">").red()))"#
     )]
     fn debug(#[case] line: Line, #[case] expected: &str) {
         assert_eq!(format!("{line:?}"), expected);
