@@ -31,6 +31,8 @@ impl StatefulWidget for &List<'_> {
     type State = ListState;
 
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
+        state.update_selection_for_render(self.items.len());
+
         let area = area.intersection(buf.area);
         if area.is_empty() {
             return;
@@ -45,13 +47,7 @@ impl StatefulWidget for &List<'_> {
         }
 
         if self.items.is_empty() {
-            state.select(None);
             return;
-        }
-
-        // If the selected index is out of bounds, set it to the last item
-        if state.selected.is_some_and(|s| s >= self.items.len()) {
-            state.select(Some(self.items.len().saturating_sub(1)));
         }
 
         let list_height = list_area.height as usize;
@@ -273,8 +269,7 @@ mod tests {
 
     use super::*;
     use crate::block::Block;
-    use crate::list::ListItem;
-    use crate::table::HighlightSpacing;
+    use crate::list::{ListHighlightSpacing, ListItem, SelectionMode};
 
     #[fixture]
     fn single_line_buf() -> Buffer {
@@ -290,6 +285,128 @@ mod tests {
         state.select_first();
         StatefulWidget::render(list, single_line_buf.area, &mut single_line_buf, &mut state);
         assert_eq!(state.selected, None);
+    }
+
+    #[rstest]
+    fn updates_bounds_without_visible_items(
+        #[values(Rect::new(0, 0, 0, 0), Rect::new(0, 0, 2, 2))] area: Rect,
+    ) {
+        let list = List::new(["one", "two"]).block(Block::bordered());
+        let mut state = ListState::default()
+            .with_item_count(Some(10))
+            .with_selected(Some(10));
+        let mut buffer = Buffer::empty(area);
+        StatefulWidget::render(list, area, &mut buffer, &mut state);
+        assert_eq!(state.item_count(), Some(2));
+        assert_eq!(state.selected(), Some(1));
+        state.select_next();
+        assert_eq!(state.selected(), Some(1));
+    }
+
+    #[test]
+    fn navigation_is_bounded_after_render() {
+        let list = List::new(["one", "two", "three"]);
+        let mut state = ListState::default().with_selected(Some(2));
+        assert_eq!(state.selection_mode(), SelectionMode::Clamp);
+        assert_eq!(state.item_count(), None);
+        stateful_widget(list, &mut state, 10, 3);
+        assert_eq!(state.item_count(), Some(3));
+        state.select_next();
+        assert_eq!(state.selected(), Some(2));
+        state.select(None);
+        state.select_previous();
+        assert_eq!(state.selected(), Some(2));
+    }
+
+    #[test]
+    fn select_last_uses_rendered_count() {
+        let mut state = ListState::default();
+        stateful_widget(List::new(["one", "two"]), &mut state, 10, 3);
+        state.select_last();
+        assert_eq!(state.selected(), Some(1));
+
+        // Items added after rendering are unknown until the count is updated or the list renders.
+        state.select_last();
+        assert_eq!(state.selected(), Some(1));
+        *state.item_count_mut() = Some(3);
+        state.select_last();
+        assert_eq!(state.selected(), Some(2));
+    }
+
+    #[test]
+    fn follow_last_selects_items_added_before_render() {
+        let mut state = ListState::default().with_follow_last();
+        stateful_widget(List::new(["one", "two"]), &mut state, 10, 3);
+        assert_eq!(state.selected(), Some(1));
+
+        stateful_widget(
+            List::new(["one", "two", "three", "four"]),
+            &mut state,
+            10,
+            3,
+        );
+        assert_eq!(state.selected(), Some(3));
+        assert_eq!(state.offset(), 1);
+        assert!(state.is_following_last());
+
+        stateful_widget(List::default(), &mut state, 10, 3);
+        assert_eq!(state.selected(), None);
+        assert!(state.is_following_last());
+        stateful_widget(List::new(["one"]), &mut state, 10, 3);
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn navigation_stops_following_last() {
+        let mut state = ListState::default().with_follow_last();
+        stateful_widget(List::new(["one", "two", "three"]), &mut state, 10, 3);
+        state.select_previous();
+        assert!(!state.is_following_last());
+        stateful_widget(
+            List::new(["one", "two", "three", "four"]),
+            &mut state,
+            10,
+            3,
+        );
+        assert_eq!(state.selected(), Some(1));
+
+        state.follow_last();
+        assert_eq!(state.selected(), Some(3));
+        state.select_last();
+        assert!(!state.is_following_last());
+    }
+
+    #[test]
+    fn navigation_is_unbounded_before_first_render() {
+        let mut state = ListState::default();
+        state.select_last();
+        assert_eq!(state.selected(), Some(usize::MAX));
+        stateful_widget(List::new(["one", "two", "three"]), &mut state, 10, 3);
+        assert_eq!(state.selected(), Some(2));
+    }
+
+    #[rstest]
+    #[case::clamp(SelectionMode::Clamp, Some(2))]
+    #[case::wrap(SelectionMode::Wrap, Some(0))]
+    fn rendering_refreshes_item_count(#[case] mode: SelectionMode, #[case] next: Option<usize>) {
+        let mut state_from_mut = ListState::default();
+        *state_from_mut.selection_mode_mut() = mode;
+        for mut state in [
+            ListState::default().with_selection_mode(mode),
+            state_from_mut,
+        ] {
+            assert_eq!(state.item_count(), None);
+            state.select_last();
+            stateful_widget(List::new(["one", "two", "three"]), &mut state, 10, 3);
+            assert_eq!(state.item_count(), Some(3));
+            assert_eq!(state.selected(), Some(2));
+            state.select_next();
+            assert_eq!(state.selected(), next);
+
+            *state.item_count_mut() = None;
+            stateful_widget(List::new(["one", "two"]), &mut state, 10, 3);
+            assert_eq!(state.item_count(), Some(2));
+        }
     }
 
     #[rstest]
@@ -733,7 +850,7 @@ mod tests {
         {
             let list = List::new(["Item 0", "Item 1", "Item 2"])
                 .highlight_symbol(">>")
-                .highlight_spacing(HighlightSpacing::Always);
+                .highlight_spacing(ListHighlightSpacing::Always);
             let mut state = ListState::default();
             let buffer = stateful_widget(list, &mut state, 10, 5);
             let expected = Buffer::with_lines([
@@ -750,7 +867,7 @@ mod tests {
         {
             let list = List::new(["Item 0", "Item 1", "Item 2"])
                 .highlight_symbol(">>")
-                .highlight_spacing(HighlightSpacing::Always);
+                .highlight_spacing(ListHighlightSpacing::Always);
             let mut state = ListState::default();
             state.select(Some(1));
             let buffer = stateful_widget(list, &mut state, 10, 5);
@@ -771,7 +888,7 @@ mod tests {
         {
             let list = List::new(["Item 0", "Item 1", "Item 2"])
                 .highlight_symbol(">>")
-                .highlight_spacing(HighlightSpacing::Never);
+                .highlight_spacing(ListHighlightSpacing::Never);
             let mut state = ListState::default();
             let buffer = stateful_widget(list, &mut state, 10, 5);
             let expected = Buffer::with_lines([
@@ -788,7 +905,7 @@ mod tests {
         {
             let list = List::new(["Item 0", "Item 1", "Item 2"])
                 .highlight_symbol(">>")
-                .highlight_spacing(HighlightSpacing::Never);
+                .highlight_spacing(ListHighlightSpacing::Never);
             let mut state = ListState::default();
             state.select(Some(1));
             let buffer = stateful_widget(list, &mut state, 10, 5);
@@ -1291,9 +1408,15 @@ mod tests {
         let mut buf = Buffer::filled(buffer_area, ratatui_core::buffer::Cell::new("x"));
         let expected = buf.clone();
         let widget = List::new(["item 1", "item 2"]);
-        let mut state = ListState::default();
+        let mut state = ListState::default().with_offset(4).with_selected(Some(10));
         StatefulWidget::render(&widget, area, &mut buf, &mut state);
         assert_eq!(buf, expected, "rendering into {area:?}");
+        // The item count is recorded even when nothing is drawn, so navigation stays bounded.
+        let expected_state = ListState::default()
+            .with_offset(4)
+            .with_selected(Some(1))
+            .with_item_count(Some(2));
+        assert_eq!(state, expected_state);
     }
 
     #[test]

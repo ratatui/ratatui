@@ -16,6 +16,12 @@ use crate::widgets::Widget;
 /// A `Span` is the smallest unit of text that can be styled. It is usually combined in the [`Line`]
 /// type to represent a line of text where each `Span` may have a different style.
 ///
+/// Control characters in the content are dropped when the span is rendered, so ANSI escape
+/// sequences are shown as plain text rather than changing the style. See [ANSI escape sequences]
+/// for how to convert them.
+///
+/// [ANSI escape sequences]: crate::text#ansi-escape-sequences
+///
 /// # Constructor Methods
 ///
 /// - [`Span::default`] creates an span with empty content and the default style.
@@ -334,12 +340,6 @@ impl<'a> Span<'a> {
         Line::from(self).left_aligned()
     }
 
-    #[expect(clippy::wrong_self_convention)]
-    #[deprecated = "use `into_left_aligned_line()` instead"]
-    pub fn to_left_aligned_line(self) -> Line<'a> {
-        self.into_left_aligned_line()
-    }
-
     /// Converts this Span into a center-aligned [`Line`]
     ///
     /// # Example
@@ -354,12 +354,6 @@ impl<'a> Span<'a> {
         Line::from(self).centered()
     }
 
-    #[expect(clippy::wrong_self_convention)]
-    #[deprecated = "use `into_centered_line()` instead"]
-    pub fn to_centered_line(self) -> Line<'a> {
-        self.into_centered_line()
-    }
-
     /// Converts this Span into a right-aligned [`Line`]
     ///
     /// # Example
@@ -372,12 +366,6 @@ impl<'a> Span<'a> {
     #[must_use = "method moves the value of self and returns the modified value"]
     pub fn into_right_aligned_line(self) -> Line<'a> {
         Line::from(self).right_aligned()
-    }
-
-    #[expect(clippy::wrong_self_convention)]
-    #[deprecated = "use `into_right_aligned_line()` instead"]
-    pub fn to_right_aligned_line(self) -> Line<'a> {
-        self.into_right_aligned_line()
     }
 
     /// Converts this `Span` into a `Span<'static>` that owns its content, cloning the content only

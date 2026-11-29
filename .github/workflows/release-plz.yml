@@ -35,7 +35,7 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
       - name: Run release-plz
-        uses: release-plz/action@7ef5e4d4b0420630cfcaeb182c01e13651d4c577 # v0.5
+        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5
         with:
           command: release
         env:
@@ -43,13 +43,14 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
   # Create a PR with the new versions and changelog, preparing the next release.
+  # Only runs when triggered manually, so the release PR doesn't churn on every push.
   release-plz-pr:
     name: Release-plz PR
     permissions:
       pull-requests: write
       contents: write
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == 'ratatui' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository_owner == 'ratatui' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
@@ -64,7 +65,7 @@ jobs:
         with:
           toolchain: stable
       - name: Run release-plz
-        uses: release-plz/action@7ef5e4d4b0420630cfcaeb182c01e13651d4c577 # v0.5
+        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5
         with:
           command: release-pr
         env:

@@ -40,7 +40,11 @@ use crate::reflow::{LineComposer, LineTruncator, WordWrapper, WrappedLine};
 /// To keep styled text in your application state without a lifetime parameter, see [Storing
 /// styled text]. To render stored text without cloning it, pass a reference to [`Paragraph::new`].
 ///
+/// Text that contains ANSI escape sequences, such as colored output from another command, must be
+/// converted into a [`Text`] before it is passed in. See [ANSI escape sequences].
+///
 /// [Storing styled text]: ratatui_core::text#storing-styled-text
+/// [ANSI escape sequences]: ratatui_core::text#ansi-escape-sequences
 /// [Textwrap crate]: https://crates.io/crates/textwrap
 /// [`wrap`]: Self::wrap
 /// [`alignment`]: Self::alignment
@@ -86,8 +90,10 @@ pub struct Paragraph<'a> {
     wrap: Option<Wrap>,
     /// The text to display
     text: Text<'a>,
-    /// Scroll
-    scroll: Position,
+    /// Number of lines to scroll
+    vertical_scroll: Vertical,
+    /// Number of columns to scroll
+    horizontal_scroll: Horizontal,
     /// Alignment of the text
     alignment: Alignment,
 }
@@ -128,8 +134,8 @@ pub struct Wrap {
     pub trim: bool,
 }
 
-type Horizontal = u16;
-type Vertical = u16;
+type Horizontal = usize;
+type Vertical = usize;
 
 impl<'a> Paragraph<'a> {
     /// Creates a new [`Paragraph`] widget with the given text.
@@ -172,7 +178,8 @@ impl<'a> Paragraph<'a> {
             style: Style::default(),
             wrap: None,
             text,
-            scroll: Position::ORIGIN,
+            vertical_scroll: 0,
+            horizontal_scroll: 0,
             alignment,
         }
     }
@@ -238,20 +245,31 @@ impl<'a> Paragraph<'a> {
     /// Set the scroll offset for the given paragraph
     ///
     /// The scroll offset is a tuple of (y, x) offset. The y offset is the number of lines to
-    /// scroll, and the x offset is the number of characters to scroll. The scroll offset is applied
+    /// scroll, and the x offset is the number of columns to scroll. The scroll offset is applied
     /// after the text is wrapped and aligned.
     ///
     /// Note: the order of the tuple is (y, x) instead of (x, y), which is different from general
     /// convention across the crate.
     ///
+    /// Prior to v0.31.0, the offsets were `(u16, u16)`, which limited scrolling to 65,535 lines or
+    /// columns. If you were casting a `usize` offset with `as u16`, remove the cast. If your offset
+    /// is stored as a `u16`, convert it with `.into()` or store it as a `usize`.
+    ///
     /// For more information about future scrolling design and concerns, see [RFC: Design of
     /// Scrollable Widgets](https://github.com/ratatui/ratatui/discussions/1924) on GitHub.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use ratatui::widgets::Paragraph;
+    ///
+    /// let text = "line\n".repeat(65_537);
+    /// let paragraph = Paragraph::new(text).scroll((65_536, 0));
+    /// ```
     #[must_use = "method moves the value of self and returns the modified value"]
     pub const fn scroll(mut self, offset: (Vertical, Horizontal)) -> Self {
-        self.scroll = Position {
-            x: offset.1,
-            y: offset.0,
-        };
+        self.vertical_scroll = offset.0;
+        self.horizontal_scroll = offset.1;
         self
     }
 
@@ -322,40 +340,83 @@ impl<'a> Paragraph<'a> {
         self.alignment(Alignment::Right)
     }
 
-    /// Calculates the number of lines needed to fully render.
+    /// Calculates the height needed to render this paragraph at the given width.
     ///
-    /// Given a max line width, this method calculates the number of lines that a paragraph will
-    /// need in order to be fully rendered. For paragraphs that do not use wrapping, this count is
-    /// simply the number of lines present in the paragraph.
+    /// The `width` includes the [`Block`]'s borders and padding, if set through [`Self::block`].
     ///
-    /// This method will also account for the [`Block`] if one is set through [`Self::block`].
+    /// Returns `0` if `width` is zero. If the block's borders and padding consume all available
+    /// width, no text rows are rendered, but the returned height still includes the block's
+    /// vertical borders and padding.
+    ///
+    /// Text is wrapped according to [`Wrap`] if set through [`Self::wrap`]. Without wrapping, text
+    /// exceeding the available width is horizontally clipped, and the returned height is the number
+    /// of text lines plus the block's vertical borders and padding.
     ///
     /// Note: The design for text wrapping is not stable and might affect this API.
     ///
-    /// # Example
+    /// # Examples
     ///
-    /// ```ignore
-    /// use ratatui::{widgets::{Paragraph, Wrap}};
+    /// ```
+    /// # #[cfg(feature = "unstable-rendered-line-info")] {
+    /// use ratatui::widgets::{Paragraph, Wrap};
     ///
-    /// let paragraph = Paragraph::new("Hello World")
-    ///     .wrap(Wrap { trim: false });
+    /// let paragraph = Paragraph::new("Hello World").wrap(Wrap { trim: false });
     /// assert_eq!(paragraph.line_count(20), 1);
     /// assert_eq!(paragraph.line_count(10), 2);
+    /// # }
+    /// ```
+    ///
+    /// ## Determining Rendered Height
+    ///
+    /// The returned height can be used to size the render area for the given width.
+    ///
+    /// ```
+    /// # #[cfg(feature = "unstable-rendered-line-info")] {
+    /// use ratatui::buffer::Buffer;
+    /// use ratatui::layout::Rect;
+    /// use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
+    ///
+    /// let paragraph = Paragraph::new("Hello World")
+    ///     .block(Block::bordered())
+    ///     .wrap(Wrap { trim: false });
+    ///
+    /// let width = 10;
+    /// let height = paragraph.line_count(width) as u16;
+    /// assert_eq!(height, 4);
+    ///
+    /// let area = Rect::new(0, 0, width, height);
+    /// let mut buffer = Buffer::empty(area);
+    /// paragraph.render(area, &mut buffer);
+    /// assert_eq!(
+    ///     buffer,
+    ///     Buffer::with_lines([
+    ///         "┌────────┐",
+    ///         "│Hello   │",
+    ///         "│World   │",
+    ///         "└────────┘",
+    ///     ]),
+    /// );
+    /// # }
     /// ```
     #[instability::unstable(
         feature = "rendered-line-info",
         issue = "https://github.com/ratatui/ratatui/issues/293"
     )]
     pub fn line_count(&self, width: u16) -> usize {
-        if width < 1 {
+        if width == 0 {
             return 0;
         }
 
-        let (top, bottom) = self
+        let ((left, right), (top, bottom)) = self
             .block
             .as_ref()
-            .map(Block::vertical_space)
+            .map(|block| (block.horizontal_space(), block.vertical_space()))
             .unwrap_or_default();
+
+        let text_width = width.saturating_sub(left).saturating_sub(right);
+        if text_width == 0 {
+            return (top as usize).saturating_add(bottom as usize);
+        }
 
         let count = if let Some(Wrap { trim }) = self.wrap {
             let styled = self.text.iter().map(|line| {
@@ -366,7 +427,7 @@ impl<'a> Paragraph<'a> {
                 let alignment = line.alignment.unwrap_or(self.alignment);
                 (graphemes, alignment)
             });
-            let mut line_composer = WordWrapper::new(styled, width, trim);
+            let mut line_composer = WordWrapper::new(styled, text_width, trim);
             let mut count = 0;
             while line_composer.next_line().is_some() {
                 count += 1;
@@ -448,7 +509,7 @@ impl Paragraph<'_> {
         if let Some(Wrap { trim }) = self.wrap {
             let mut line_composer = WordWrapper::new(styled, text_area.width, trim);
             // compute the lines iteratively until we reach the desired scroll offset.
-            for _ in 0..self.scroll.y {
+            for _ in 0..self.vertical_scroll {
                 if line_composer.next_line().is_none() {
                     return;
                 }
@@ -456,9 +517,9 @@ impl Paragraph<'_> {
             render_lines(line_composer, text_area, buf);
         } else {
             // avoid unnecessary work by skipping directly to the relevant line before rendering
-            let lines = styled.skip(self.scroll.y as usize);
+            let lines = styled.skip(self.vertical_scroll);
             let mut line_composer = LineTruncator::new(lines, text_area.width);
-            line_composer.set_horizontal_offset(self.scroll.x);
+            line_composer.set_horizontal_offset(self.horizontal_scroll);
             render_lines(line_composer, text_area, buf);
         }
     }
@@ -523,7 +584,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::block::TitlePosition;
+    use crate::block::{Padding, TitlePosition};
     use crate::borders::Borders;
 
     /// Tests the [`Paragraph`] widget against the expected [`Buffer`] by rendering it onto an equal
@@ -756,6 +817,54 @@ mod tests {
     }
 
     #[test]
+    fn wrapped_cjk_glyphs_do_not_leave_stale_cells_outside_the_area() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let text = concat!(
+            "\u{2502} \u{6784}\u{5efa} \u{2502} \u{7f16}\u{8bd1}\u{6574}\u{4e2a}\u{5de5}",
+            "\u{4f5c}\u{533a}\u{5e76}\u{8fd0}\u{884c}\u{5168}\u{90e8}\u{6d4b}\u{8bd5}",
+            "\u{7528}\u{4f8b} \u{2502} \u{30d3}\u{30eb}\u{30c9} \u{2502} ",
+            "\u{30ef}\u{30fc}\u{30af}\u{30b9}\u{30da}\u{30fc}\u{30b9}\u{5168}",
+            "\u{4f53}\u{3092}\u{30c6}\u{30b9}\u{30c8}\u{3059}\u{308b} \u{2502} ",
+            "\u{be4c}\u{b4dc} \u{2502} \u{c791}\u{c5c5} \u{acf5}\u{ac04} ",
+            "\u{c804}\u{ccb4}\u{b97c} \u{d14c}\u{c2a4}\u{d2b8}\u{d569}\u{b2c8}\u{b2e4}"
+        );
+        let height = 40;
+
+        for width in 8..=56 {
+            let mut terminal = Terminal::new(TestBackend::new(width + 4, height)).unwrap();
+
+            // Seed the cells just outside the paragraph so a wide glyph that spills out
+            // can cause the buffer diff to skip clearing them on the next frame.
+            terminal
+                .draw(|frame| {
+                    for y in 0..height {
+                        frame.render_widget(Paragraph::new("X"), Rect::new(width, y, 1, 1));
+                    }
+                })
+                .unwrap();
+
+            terminal
+                .draw(|frame| {
+                    frame.render_widget(
+                        Paragraph::new(text).wrap(Wrap { trim: false }),
+                        Rect::new(0, 0, width, height),
+                    );
+                })
+                .unwrap();
+
+            for y in 0..height {
+                assert_eq!(
+                    terminal.backend().buffer()[(width, y)].symbol(),
+                    " ",
+                    "stale cell outside paragraph at ({width}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn test_render_wrapped_paragraph_with_whitespace_only_line() {
         let text: Text = ["A", "  ", "B", "  a", "C"]
             .into_iter()
@@ -891,6 +1000,68 @@ mod tests {
             &wrapped_paragraph,
             &Buffer::with_lines(["cool   ", "multili", "ne     "]),
         );
+    }
+
+    #[rstest]
+    fn test_render_paragraph_with_large_vertical_scroll_offset(
+        #[values(65_535, 65_536)] offset: usize,
+    ) {
+        let mut lines = vec![Line::raw("skip"); offset];
+        lines.extend([Line::raw("first"), Line::raw("second")]);
+        let paragraph = Paragraph::new(lines).scroll((offset, 0));
+
+        for paragraph in [
+            paragraph.clone(),
+            paragraph.clone().wrap(Wrap { trim: false }),
+            paragraph.wrap(Wrap { trim: true }),
+        ] {
+            test_case(&paragraph, &Buffer::with_lines(["first ", "second"]));
+        }
+    }
+
+    #[rstest]
+    fn test_render_paragraph_with_large_wrapped_scroll_offset(#[values(false, true)] trim: bool) {
+        let offset = usize::from(u16::MAX) + 1;
+        let text = "x".repeat(offset) + "ab";
+        let paragraph = Paragraph::new(text)
+            .wrap(Wrap { trim })
+            .scroll((offset, usize::MAX));
+
+        test_case(&paragraph, &Buffer::with_lines(["a", "b"]));
+    }
+
+    #[rstest]
+    #[case("x", 1)]
+    #[case("界", 2)]
+    #[case("e\u{301}", 1)]
+    fn test_render_paragraph_with_large_horizontal_scroll_offset(
+        #[case] symbol: &str,
+        #[case] width: usize,
+    ) {
+        let offset = usize::from(u16::MAX) + 1;
+        let prefix = symbol.repeat(offset / width);
+        let lines = vec![
+            Line::from(prefix.clone() + "end"),
+            Line::from(prefix + "fin"),
+        ];
+        let paragraph = Paragraph::new(lines).scroll((0, offset));
+
+        test_case(&paragraph, &Buffer::with_lines(["end", "fin"]));
+    }
+
+    #[test]
+    fn test_render_paragraph_with_max_scroll_offset() {
+        let paragraph = Paragraph::new("hello\nworld");
+        let expected = Buffer::with_lines(["     ", "     "]);
+
+        test_case(&paragraph.clone().scroll((0, usize::MAX)), &expected);
+        for paragraph in [
+            paragraph.clone(),
+            paragraph.clone().wrap(Wrap { trim: false }),
+            paragraph.wrap(Wrap { trim: true }),
+        ] {
+            test_case(&paragraph.scroll((usize::MAX, 0)), &expected);
+        }
     }
 
     #[test]
@@ -1160,6 +1331,235 @@ mod tests {
         let paragraph = paragraph.block(block);
         assert_eq!(paragraph.line_count(11), 1);
         assert_eq!(paragraph.line_count(6), 1);
+    }
+
+    #[test]
+    fn line_count_bordered() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 24, paragraph.line_count(24) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "┌──────────────────────┐",
+            "│The quick brown fox   │",
+            "│jumps over the lazy   │",
+            "│dog                   │",
+            "└──────────────────────┘",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_left_border() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().borders(Borders::LEFT));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 23, paragraph.line_count(23) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "│The quick brown fox   ",
+            "│jumps over the lazy   ",
+            "│dog                   ",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_right_border() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().borders(Borders::RIGHT));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 23, paragraph.line_count(23) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "The quick brown fox   │",
+            "jumps over the lazy   │",
+            "dog                   │",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_top_border() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().borders(Borders::TOP));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 22, paragraph.line_count(22) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "──────────────────────",
+            "The quick brown fox   ",
+            "jumps over the lazy   ",
+            "dog                   ",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_bottom_border() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().borders(Borders::BOTTOM));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 22, paragraph.line_count(22) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "The quick brown fox   ",
+            "jumps over the lazy   ",
+            "dog                   ",
+            "──────────────────────",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_padding() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().padding(Padding::uniform(1)));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 24, paragraph.line_count(24) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "                        ",
+            " The quick brown fox    ",
+            " jumps over the lazy    ",
+            " dog                    ",
+            "                        ",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    /// The example from <https://github.com/ratatui/ratatui/issues/2823>.
+    #[test]
+    fn line_count_issue_2823() {
+        let paragraph = Paragraph::new("This is an example")
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 18, paragraph.line_count(18) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "┌────────────────┐",
+            "│This is an      │",
+            "│example         │",
+            "└────────────────┘",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_borders_and_padding() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().padding(Padding::horizontal(1)));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 26, paragraph.line_count(26) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "┌────────────────────────┐",
+            "│ The quick brown fox    │",
+            "│ jumps over the lazy    │",
+            "│ dog                    │",
+            "└────────────────────────┘",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_title() {
+        let paragraph = Paragraph::new("The quick brown fox jumps over the lazy dog")
+            .wrap(Wrap { trim: false })
+            .block(Block::new().title("Title"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 22, paragraph.line_count(22) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "Title                 ",
+            "The quick brown fox   ",
+            "jumps over the lazy   ",
+            "dog                   ",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    /// Unwrapped text is clipped, so the height is the number of lines plus the borders.
+    #[test]
+    fn line_count_unwrapped_bordered() {
+        let paragraph =
+            Paragraph::new("The quick brown fox jumps over the lazy dog").block(Block::bordered());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 24, paragraph.line_count(24) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        let expected = Buffer::with_lines([
+            "┌──────────────────────┐",
+            "│The quick brown fox ju│",
+            "└──────────────────────┘",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    /// With no inner width there are no text rows, but the borders still count.
+    #[test]
+    fn line_count_bordered_without_inner_width() {
+        let paragraph = Paragraph::new("Hello world").block(Block::bordered());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 2, paragraph.line_count(2) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        #[rustfmt::skip]
+        let expected = Buffer::with_lines([
+            "┌┐",
+            "└┘",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    /// With no inner width there are no text rows, but the vertical padding still counts.
+    #[test]
+    fn line_count_padding_without_inner_width() {
+        let paragraph =
+            Paragraph::new("Hello world").block(Block::new().padding(Padding::new(1, 1, 1, 2)));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 2, paragraph.line_count(2) as u16));
+
+        Widget::render(&paragraph, buf.area, &mut buf);
+
+        #[rustfmt::skip]
+        let expected = Buffer::with_lines([
+            "  ",
+            "  ",
+            "  ",
+        ]);
+        assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn line_count_zero_width() {
+        let paragraph = Paragraph::new("Hello world").block(Block::bordered());
+        assert_eq!(paragraph.line_count(0), 0);
+    }
+
+    /// With no inner width and no vertical borders or padding, nothing is rendered.
+    #[test]
+    fn line_count_left_right_borders_without_inner_width() {
+        let paragraph = Paragraph::new("Hello world")
+            .block(Block::new().borders(Borders::LEFT | Borders::RIGHT));
+        assert_eq!(paragraph.line_count(2), 0);
     }
 
     #[test]

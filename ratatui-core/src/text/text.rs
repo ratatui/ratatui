@@ -40,6 +40,12 @@ use crate::widgets::Widget;
 ///   `Line`.
 /// - [`Text::into_owned`] converts a `Text` into a `Text<'static>` that owns its content.
 ///
+/// To build a `Text` from a string that contains ANSI escape sequences, use the [`ansi-to-tui`]
+/// crate. See [the module docs](crate::text#ansi-escape-sequences) for why the sequences are not
+/// interpreted directly.
+///
+/// [`ansi-to-tui`]: https://crates.io/crates/ansi-to-tui
+///
 /// # Setter Methods
 ///
 /// These methods are fluent setters. They return a `Text` with the property set.
@@ -671,6 +677,12 @@ impl<'a> From<&'a str> for Text<'a> {
     }
 }
 
+impl<'a> From<&'a String> for Text<'a> {
+    fn from(s: &'a String) -> Self {
+        Self::raw(s)
+    }
+}
+
 impl<'a> From<Cow<'a, str>> for Text<'a> {
     fn from(s: Cow<'a, str>) -> Self {
         Self::raw(s)
@@ -928,6 +940,16 @@ mod tests {
     #[test]
     fn from_string() {
         let text = Text::from(String::from("The first line\nThe second line"));
+        assert_eq!(
+            text.lines,
+            vec![Line::from("The first line"), Line::from("The second line")]
+        );
+    }
+
+    #[test]
+    fn from_string_ref() {
+        let s = String::from("The first line\nThe second line");
+        let text = Text::from(&s);
         assert_eq!(
             text.lines,
             vec![Line::from("The first line"), Line::from("The second line")]

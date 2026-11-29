@@ -24,6 +24,12 @@ use crate::widgets::Widget;
 /// Any newlines in the content are removed when creating a [`Line`] using the constructor or
 /// conversion methods.
 ///
+/// Other control characters are dropped when the line is rendered, so ANSI escape sequences in a
+/// string are shown as plain text rather than changing the style. See [ANSI escape sequences] for
+/// how to convert them.
+///
+/// [ANSI escape sequences]: crate::text#ansi-escape-sequences
+///
 /// # Constructor Methods
 ///
 /// - [`Line::default`] creates a line with empty content and the default style.
@@ -678,6 +684,12 @@ impl<'a> From<&'a str> for Line<'a> {
     }
 }
 
+impl<'a> From<&'a String> for Line<'a> {
+    fn from(s: &'a String) -> Self {
+        Self::raw(s)
+    }
+}
+
 impl<'a> From<Cow<'a, str>> for Line<'a> {
     fn from(s: Cow<'a, str>) -> Self {
         Self::raw(s)
@@ -897,8 +909,7 @@ fn spans_after_width<'a>(
         })
         .map(|(span, span_width, available_width)| {
             if span_width <= available_width {
-                // Span is fully visible. Clone here is fast as the underlying content is `Cow`.
-                return (span.clone(), span_width, 0u16);
+                return (Span::from(span), span_width, 0u16);
             }
             // Span is only partially visible. As the end is truncated by the area width, only
             // truncate the start of the span.
@@ -1072,6 +1083,13 @@ mod tests {
         let s = String::from("Hello\nworld!");
         let line = Line::from(s);
         assert_eq!(line.spans, [Span::from("Hello"), Span::from("world!")]);
+    }
+
+    #[test]
+    fn from_string_ref() {
+        let s = String::from("Hello, world!");
+        let line = Line::from(&s);
+        assert_eq!(line.spans, [Span::from("Hello, world!")]);
     }
 
     #[test]
@@ -1451,6 +1469,23 @@ mod tests {
                 Span::styled("world!", GREEN),
             ])
             .style(ITALIC)
+        }
+
+        #[test]
+        fn spans_after_width_borrows_owned_content() {
+            let line = Line::from(vec![
+                Span::from(String::from("Hello ")).red(),
+                Span::from(String::from("world!")).bold(),
+            ]);
+            let visible: Vec<_> = spans_after_width(&line.spans, 0).collect();
+            assert_eq!(visible.len(), line.spans.len());
+            for ((span, _, _), stored_span) in visible.iter().zip(&line.spans) {
+                let Cow::Borrowed(content) = span.content else {
+                    panic!("expected borrowed content, got {:?}", span.content);
+                };
+                assert!(core::ptr::eq(content, stored_span.content.as_ref()));
+                assert_eq!(span.style, stored_span.style);
+            }
         }
 
         #[test]
