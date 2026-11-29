@@ -135,11 +135,11 @@ mod tests {
         let marker = String::from(">");
         let owned = Overflow::Custom(Span::raw(marker.as_str()).red()).into_owned();
         drop(marker);
-        let Overflow::Custom(span) = &owned else {
-            panic!("expected a custom marker, got {owned:?}");
-        };
-        assert!(matches!(span.content, Cow::Owned(_)));
-        assert_eq!(*span, Span::raw(">").red());
+        assert!(matches!(
+            &owned,
+            Overflow::Custom(span) if matches!(span.content, Cow::Owned(_))
+        ));
+        assert_eq!(owned, Overflow::Custom(Span::raw(">").red()));
     }
 
     #[test]
@@ -147,13 +147,13 @@ mod tests {
         let overflow = Overflow::Custom(Span::raw(String::from(">")).red());
         let borrowed = Overflow::from(&overflow);
         assert_eq!(borrowed, overflow);
-        let (Overflow::Custom(stored), Overflow::Custom(span)) = (&overflow, &borrowed) else {
-            panic!("expected custom markers, got {overflow:?} and {borrowed:?}");
-        };
-        let Cow::Borrowed(content) = span.content else {
-            panic!("expected borrowed content, got {:?}", span.content);
-        };
-        assert!(core::ptr::eq(content, stored.content.as_ref()));
+        assert!(matches!(
+            (&overflow, &borrowed),
+            (
+                Overflow::Custom(stored),
+                Overflow::Custom(Span { content: Cow::Borrowed(content), .. }),
+            ) if core::ptr::eq(*content, stored.content.as_ref())
+        ));
         assert_eq!(Overflow::from(&Overflow::Clip), Overflow::Clip);
         assert_eq!(Overflow::from(&Overflow::Ellipsis), Overflow::Ellipsis);
     }

@@ -1473,10 +1473,10 @@ mod tests {
             Text::from("Hello").overflow(Overflow::Custom(Span::raw(String::from(">")).red()));
         let text = Text::from(&stored);
         assert_eq!(text, stored);
-        let Some(Overflow::Custom(marker)) = text.overflow.as_deref() else {
-            panic!("expected a custom marker, got {:?}", text.overflow);
-        };
-        assert!(matches!(marker.content, Cow::Borrowed(_)));
+        assert!(matches!(
+            text.overflow.as_deref(),
+            Some(Overflow::Custom(marker)) if matches!(marker.content, Cow::Borrowed(_))
+        ));
     }
 
     #[test]
