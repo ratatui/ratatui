@@ -238,7 +238,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: nightly
-      - uses: dtolnay/install@74f735cdf643820234e37ae1c4089a08fd266d8a # master
+      - uses: dtolnay/install@a75ae3c3a13004d4d2db69b04946c7f7687bda91 # master
         with:
           crate: cargo-docs-rs
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
