@@ -927,7 +927,7 @@ impl Layout {
         configure_fill_constraints(&mut solver, &segments, constraints, flex)?;
 
         if !flex.is_legacy() {
-            for (left, right) in segments.iter().tuple_windows() {
+            for [left, right] in segments.iter().array_windows() {
                 solver.add_constraint(left.has_size(right, ALL_SEGMENT_GROW))?;
             }
         }
