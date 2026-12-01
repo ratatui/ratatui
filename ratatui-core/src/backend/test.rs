@@ -561,6 +561,23 @@ mod tests {
     }
 
     #[test]
+    fn resize_preserves_buffer_and_scrollback_rows() {
+        let mut backend = TestBackend::with_lines(["012345", "abcdef", "ghijkl"]);
+        backend
+            .set_cursor_position(Position { x: 0, y: 2 })
+            .unwrap();
+        backend.append_lines(2).unwrap();
+
+        backend.resize(4, 2);
+        backend.assert_buffer_lines(["ghij", "    "]);
+        backend.assert_scrollback_lines(["0123", "abcd"]);
+
+        backend.resize(6, 3);
+        backend.assert_buffer_lines(["ghij  ", "      ", "      "]);
+        backend.assert_scrollback_lines(["0123  ", "abcd  "]);
+    }
+
+    #[test]
     fn assert_buffer() {
         let backend = TestBackend::new(10, 2);
         backend.assert_buffer_lines(["          "; 2]);

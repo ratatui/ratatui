@@ -11,6 +11,7 @@ GitHub with a [breaking change] label.
 This is a quick summary of the sections below:
 
 - [v0.31.0](#v0310)
+  - `Buffer::resize` preserves cells at their `(x, y)` coordinates
   - `ListState` navigation stays within the rendered item count
   - `Flex::SpaceBetween` with a single item now preserves fixed-size constraints
   - `Scrollbar` thumb now reaches the end of the track when the content is fully scrolled
@@ -112,6 +113,19 @@ This is a quick summary of the sections below:
   - `List` no longer ignores empty strings
 
 ## v0.31.0
+
+### `Buffer::resize` preserves cells at their `(x, y)` coordinates
+
+`Buffer::resize` now preserves cells within `old_area.intersection(new_area)` at their global
+`(x, y)` coordinates, initializes newly exposed cells to `Cell::EMPTY`, and discards cells
+outside the new area. Previously, `Buffer::resize` truncated or extended `self.content` by
+linear length and overwrote `self.area` without adjusting cell positions for width or origin
+changes.
+
+If you only want to shift a buffer's origin while keeping its existing cells at the same
+relative positions (with unchanged width and height), update `buffer.area` directly instead of
+calling `resize`. If you want an empty buffer for the new area, call `buffer.reset()` after
+`resize` or construct `Buffer::empty(area)`.
 
 ### `ListState` navigation stays within the rendered item count
 
