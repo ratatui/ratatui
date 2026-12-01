@@ -263,7 +263,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use ratatui_core::layout::{Alignment, Rect};
     use ratatui_core::style::{Color, Modifier, Style, Stylize};
-    use ratatui_core::text::Line;
+    use ratatui_core::text::{Line, Overflow, Text};
     use ratatui_core::widgets::{StatefulWidget, Widget};
     use rstest::{fixture, rstest};
 
@@ -1013,6 +1013,23 @@ mod tests {
         let mut state = ListState::default().with_selected(selected);
         let buffer = stateful_widget(list, &mut state, 15, 3);
         assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
+    #[test]
+    fn long_lines_with_overflow() {
+        let items = [
+            ListItem::new(Line::from("Item 0 with a long line").overflow(Overflow::Ellipsis)),
+            ListItem::new(
+                Text::from("Item 1 with a long line").overflow(Overflow::Custom(">".into())),
+            ),
+        ];
+        let list = List::new(items).highlight_symbol(">>");
+        let mut state = ListState::default().with_selected(Some(0));
+        let buffer = stateful_widget(list, &mut state, 14, 2);
+        assert_eq!(
+            buffer,
+            Buffer::with_lines([">>Item 0 with…", "  Item 1 with>"])
+        );
     }
 
     #[test]
