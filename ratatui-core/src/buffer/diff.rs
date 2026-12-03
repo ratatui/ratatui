@@ -1248,7 +1248,8 @@ mod terminal_model {
             ]
         );
 
-        // With visible background on prev[2]="重", overwriting col 2 with "a" must still emit col 3 (" ").
+        // With visible background on prev[2]="重", overwriting col 2 with "a" must still emit col 3
+        // (" ").
         let mut prev_blue = prev_xx.clone();
         prev_blue.content[2].set_style(Style::default().bg(Color::Blue));
         let next_blank = row(4, "好a ");
