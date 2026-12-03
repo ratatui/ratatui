@@ -25,6 +25,9 @@ pub struct BufferDiff<'prev, 'next> {
     /// End of the covered range where overwriting carried or cleared a style visible on blank
     /// cells, so cells in `[0, forced_covered)` must still be emitted even when empty.
     forced_covered: usize,
+    /// Monotonic cursor marking the end of the rightmost visible `prev` glyph seen on this row,
+    /// preventing stale hidden trailing cells in `prev` from expanding `covered`.
+    prev_glyph: usize,
 }
 
 /// Tracks pending trailing-cell yields for a wide character update.
@@ -78,6 +81,7 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
             trailing: None,
             covered: 0,
             forced_covered: 0,
+            prev_glyph: 0,
         }
     }
 
@@ -98,17 +102,19 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
         let end = (start + width).min(len);
         let next_visible = style_is_visible_on_blank(&self.next[start]);
 
-        for k in start..end {
-            if k < self.covered {
-                continue;
-            }
+        while self.prev_glyph < end {
+            let k = self.prev_glyph;
             let prev_cell = &self.prev[k];
             if is_skip(prev_cell) {
+                self.prev_glyph = k + 1;
                 continue;
             }
             let row_end = ((k / row_width) + 1) * row_width;
-            let old_end = (k + prev_cell.cell_width() as usize).min(row_end).min(len);
-            if old_end > end {
+            let old_end = (k + (prev_cell.cell_width() as usize).max(1))
+                .min(row_end)
+                .min(len);
+            self.prev_glyph = old_end;
+            if k >= start && old_end > end {
                 self.covered = self.covered.max(old_end);
                 if next_visible || style_is_visible_on_blank(prev_cell) {
                     self.forced_covered = self.forced_covered.max(old_end);
@@ -1202,5 +1208,105 @@ mod terminal_model {
         for vs16_width in VS16_WIDTHS {
             assert_no_artifacts(vs16_width, &prev, &next);
         }
+    }
+
+    #[test]
+    fn hidden_stale_wide_cells_in_prev_do_not_corrupt_following_columns() {
+        // ["辑", "重", "c"] -> "好 " must still erase "c" at col 2.
+        let mut prev = Buffer::empty(Rect::new(0, 0, 3, 1));
+        prev.content[0].set_symbol("辑");
+        prev.content[1].set_symbol("重");
+        prev.content[2].set_symbol("c");
+        let next = row(3, "好 ");
+        assert_eq!(
+            prev.diff(&next),
+            vec![(0, 0, &next[(0, 0)]), (2, 0, &next[(2, 0)])]
+        );
+
+        // ["辑", "重", "c", "d"] -> "好cd" must not spuriously emit col 2 ("c").
+        let mut prev_cd = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_cd.content[0].set_symbol("辑");
+        prev_cd.content[1].set_symbol("重");
+        prev_cd.content[2].set_symbol("c");
+        prev_cd.content[3].set_symbol("d");
+        let next_cd = row(4, "好cd");
+        assert_eq!(prev_cd.diff(&next_cd), vec![(0, 0, &next_cd[(0, 0)])]);
+
+        // ["辑", "重", "重", "x"] -> "好ax" must emit col 3 ("x").
+        let mut prev_xx = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_xx.content[0].set_symbol("辑");
+        prev_xx.content[1].set_symbol("重");
+        prev_xx.content[2].set_symbol("重");
+        prev_xx.content[3].set_symbol("x");
+        let next_xx = row(4, "好ax");
+        assert_eq!(
+            prev_xx.diff(&next_xx),
+            vec![
+                (0, 0, &next_xx[(0, 0)]),
+                (2, 0, &next_xx[(2, 0)]),
+                (3, 0, &next_xx[(3, 0)]),
+            ]
+        );
+
+        // With visible background on prev[2]="重", overwriting col 2 with "a" must still emit col 3 (" ").
+        let mut prev_blue = prev_xx.clone();
+        prev_blue.content[2].set_style(Style::default().bg(Color::Blue));
+        let next_blank = row(4, "好a ");
+        assert_eq!(
+            prev_blue.diff(&next_blank),
+            vec![
+                (0, 0, &next_blank[(0, 0)]),
+                (2, 0, &next_blank[(2, 0)]),
+                (3, 0, &next_blank[(3, 0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn deferred_leading_cell_respects_hidden_prev_and_clears_vs16_trailing() {
+        // Style change on col 0 defers col 0 until after col 1; hidden prev[1]="重" must not
+        // prevent col 3 from refreshing after prev[2]="重"(Blue) is overwritten by "a".
+        let mut prev = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev.content[0]
+            .set_symbol("辑")
+            .set_style(Style::default().bg(Color::Blue));
+        prev.content[1].set_symbol("重");
+        prev.content[2]
+            .set_symbol("重")
+            .set_style(Style::default().bg(Color::Blue));
+        prev.content[3].set_symbol("x");
+
+        let mut next = Buffer::empty(Rect::new(0, 0, 4, 1));
+        next.set_string(0, 0, "辑", Style::default().bg(Color::Red));
+        next.set_string(2, 0, "a", Style::default());
+        assert_eq!(
+            prev.diff(&next),
+            vec![
+                (1, 0, &next[(1, 0)]),
+                (0, 0, &next[(0, 0)]),
+                (2, 0, &next[(2, 0)]),
+                (3, 0, &next[(3, 0)]),
+            ]
+        );
+
+        // VS16 replacement over ["辑", "重", "重", "x"] must still emit col 3 ("x").
+        let mut prev_vs16 = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_vs16.content[0].set_symbol("辑");
+        prev_vs16.content[1].set_symbol("重");
+        prev_vs16.content[2].set_symbol("重");
+        prev_vs16.content[3].set_symbol("x");
+        let next_vs16 = row(4, "❤️ax");
+        assert_eq!(
+            prev_vs16.diff(&next_vs16),
+            vec![
+                (1, 0, &next_vs16[(1, 0)]),
+                (0, 0, &next_vs16[(0, 0)]),
+                (2, 0, &next_vs16[(2, 0)]),
+                (3, 0, &next_vs16[(3, 0)]),
+            ]
+        );
+
+        // Single-column VS16 case ["1️⃣", "b"] -> "❤️" must still clear col 1.
+        assert_no_artifacts_for_both_widths("1️⃣b", "❤️", 2);
     }
 }
