@@ -22,6 +22,12 @@ pub struct BufferDiff<'prev, 'next> {
     /// End of the previous cells that sat under a wide glyph which has since been overwritten.
     /// The terminal shows blanks there, whatever the previous buffer holds.
     covered: usize,
+    /// End of the covered range where overwriting carried or cleared a style visible on blank
+    /// cells, so cells in `[0, forced_covered)` must still be emitted even when empty.
+    forced_covered: usize,
+    /// Monotonic cursor marking the end of the rightmost visible `prev` glyph seen on this row,
+    /// preventing stale hidden trailing cells in `prev` from expanding `covered`.
+    prev_glyph: usize,
 }
 
 /// Tracks pending trailing-cell yields for a wide character update.
@@ -74,6 +80,8 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
             pos: 0,
             trailing: None,
             covered: 0,
+            forced_covered: 0,
+            prev_glyph: 0,
         }
     }
 
@@ -86,6 +94,93 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
 
         (x as u16, y as u16)
     }
+
+    /// Marks cells past `start + width` as covered when writing at `start` overwrites the leading
+    /// cell of an existing multi-width glyph whose footprint extends further on the same row.
+    fn mark_overwritten(&mut self, start: usize, width: usize, len: usize) {
+        let row_width = self.area.width as usize;
+        let end = (start + width).min(len);
+        let next_visible = style_is_visible_on_blank(&self.next[start]);
+
+        while self.prev_glyph < end {
+            let k = self.prev_glyph;
+            let prev_cell = &self.prev[k];
+            if is_skip(prev_cell) {
+                self.prev_glyph = k + 1;
+                continue;
+            }
+            let row_end = ((k / row_width) + 1) * row_width;
+            let old_end = (k + (prev_cell.cell_width() as usize).max(1))
+                .min(row_end)
+                .min(len);
+            self.prev_glyph = old_end;
+            if k >= start && old_end > end {
+                self.covered = self.covered.max(old_end);
+                if next_visible || style_is_visible_on_blank(prev_cell) {
+                    self.forced_covered = self.forced_covered.max(old_end);
+                }
+            }
+        }
+    }
+
+    /// Records overwritten cells for `index..index + width` and builds the emitted diff item.
+    fn emit_cell(&mut self, index: usize, width: usize, len: usize) -> (u16, u16, &'next Cell) {
+        self.mark_overwritten(index, width, len);
+        let (x, y) = self.pos_of(index);
+        (x, y, &self.next[index])
+    }
+
+    /// Advances the pending `trailing` state and returns the next cell to emit, if any.
+    fn next_trailing(&mut self, len: usize) -> Option<(u16, u16, &'next Cell)> {
+        let mut emit = None;
+        let deferred = {
+            let TrailingState {
+                next_index,
+                end,
+                force,
+                deferred_leading_cell,
+            } = self.trailing.as_mut()?;
+
+            while *next_index < *end {
+                let j = *next_index;
+                // Advance past this cell; if it is wide, also skip its own trailing column
+                // so the main loop does not emit a spurious EMPTY write over it.
+                let cell_width = self.next[j].cell_width().max(1) as usize;
+                *next_index += cell_width;
+                *end = (*end).max(*next_index).min(len);
+
+                let prev_symbol = if j < self.covered {
+                    Cell::EMPTY.symbol()
+                } else {
+                    self.prev[j].symbol()
+                };
+                if !is_skip(&self.next[j])
+                    && (*force || j < self.forced_covered || prev_symbol != self.next[j].symbol())
+                {
+                    emit = Some((j, cell_width));
+                    break;
+                }
+            }
+
+            if emit.is_none() {
+                self.pos = *end;
+                let leading = deferred_leading_cell.take();
+                self.trailing = None;
+                leading
+            } else {
+                None
+            }
+        };
+
+        if let Some((j, cell_width)) = emit {
+            return Some(self.emit_cell(j, cell_width, len));
+        }
+        if let Some(i) = deferred {
+            let w = (self.next[i].cell_width() as usize).max(1);
+            return Some(self.emit_cell(i, w, len));
+        }
+        None
+    }
 }
 
 impl<'next> Iterator for BufferDiff<'_, 'next> {
@@ -95,37 +190,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
         let len = self.next.len().min(self.prev.len());
 
         // First, yield any pending trailing cells.
-        if let Some(TrailingState {
-            next_index,
-            end,
-            force,
-            deferred_leading_cell,
-        }) = &mut self.trailing
-        {
-            while *next_index < *end {
-                let j = *next_index;
-                // Advance past this cell; if it is wide, also skip its own trailing column
-                // so the main loop does not emit a spurious EMPTY write over it.
-                let cell_width = self.next[j].cell_width().max(1) as usize;
-                *next_index += cell_width;
-                *end = (*end).max(*next_index).min(len);
-
-                if !is_skip(&self.next[j])
-                    && (*force || self.prev[j].symbol() != self.next[j].symbol())
-                {
-                    let (tx, ty) = self.pos_of(j);
-                    return Some((tx, ty, &self.next[j]));
-                }
-            }
-
-            // Resume after the wide glyph, repainting its deferred leading cell first.
-            self.pos = *end;
-            let deferred_leading_cell = deferred_leading_cell.take();
-            self.trailing = None;
-            if let Some(i) = deferred_leading_cell {
-                let (x, y) = self.pos_of(i);
-                return Some((x, y, &self.next[i]));
-            }
+        if let Some(item) = self.next_trailing(len) {
+            return Some(item);
         }
         while self.pos < len {
             let i = self.pos;
@@ -146,22 +212,23 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                     self.pos = self
                         .pos
                         .saturating_add(width.get().saturating_sub(1) as usize);
-                    if current != previous {
-                        let (x, y) = self.pos_of(i);
-                        return Some((x, y, &self.next[i]));
+                    if i < self.forced_covered || current != previous {
+                        return Some(self.emit_cell(i, width.get() as usize, len));
                     }
                 }
                 CellDiffOption::None | CellDiffOption::AlwaysUpdate => {
                     let cell_width = current.cell_width() as usize;
-                    if matches!(current.diff_option, CellDiffOption::None) && current == previous {
+                    if matches!(current.diff_option, CellDiffOption::None)
+                        && i >= self.forced_covered
+                        && current == previous
+                    {
                         // Equal cells still need to account for multi-width skip.
                         self.pos += cell_width.saturating_sub(1);
                         continue;
                     }
 
                     let previous_width = previous.cell_width() as usize;
-                    let previous_style_is_visible_on_blank = previous.bg != Color::Reset
-                        || previous.modifier.intersects(VISIBLE_ON_BLANK);
+                    let previous_style_is_visible_on_blank = style_is_visible_on_blank(previous);
 
                     // Clear stale styles from an unchanged wide glyph's trailing cells before
                     // repainting it.
@@ -195,25 +262,23 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         return self.next();
                     } else if cell_width > 1 {
                         self.pos += cell_width.saturating_sub(1);
-                    } else if previous_width > cell_width && previous_style_is_visible_on_blank {
+                    } else {
                         // The previous wide character's style is visible on blank cells, so the
                         // terminal may still show it on the trailing columns even after the
                         // character is replaced. Force-emit every cell in the trailing range to
                         // refresh the terminal regardless of whether the buffer content changed.
                         // This cell is narrow, so those columns stay adjacent and need no move.
-                        self.trailing = Some(TrailingState {
-                            next_index: i + 1,
-                            end: (i + previous_width).min(len),
-                            force: true,
-                            deferred_leading_cell: None,
-                        });
-                    } else {
-                        // single-width character, no position adjustment needed
-                        self.covered = self.covered.max(i + previous_width).min(len);
+                        if previous_width > cell_width && previous_style_is_visible_on_blank {
+                            self.trailing = Some(TrailingState {
+                                next_index: i + 1,
+                                end: (i + previous_width).min(len),
+                                force: true,
+                                deferred_leading_cell: None,
+                            });
+                        }
                     }
 
-                    let (x, y) = self.pos_of(i);
-                    return Some((x, y, &self.next[i]));
+                    return Some(self.emit_cell(i, cell_width.max(1), len));
                 }
             }
         }
@@ -230,6 +295,11 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
 /// both.
 fn has_uncertain_width(symbol: &str) -> bool {
     symbol.chars().any(|c| c == '\u{FE0F}')
+}
+
+/// Returns `true` if `cell` carries a background or modifier that remains visible on blank cells.
+fn style_is_visible_on_blank(cell: &Cell) -> bool {
+    cell.bg != Color::Reset || cell.modifier.intersects(VISIBLE_ON_BLANK)
 }
 
 /// Returns `true` if this cell should be skipped during diffing.
@@ -783,6 +853,75 @@ mod tests {
     }
 
     #[test]
+    fn wide_glyph_overwriting_old_wide_glyph_repaints_overhang() {
+        use crate::style::Style;
+
+        // Blue row: prev = "ab重 " (重 at cols 2..4), next = "a" + "辑"(Red at 1..3) + " "(Blue).
+        let rect = Rect::new(0, 0, 5, 1);
+        let row_style = Style::new().bg(Color::Blue);
+        let mut prev = Buffer::empty(rect);
+        prev.set_string(0, 0, "ab重", row_style);
+        prev.set_style(rect, row_style);
+
+        let mut next = Buffer::empty(rect);
+        next.set_style(rect, row_style);
+        next.set_string(0, 0, "a", row_style);
+        next.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+
+        let cols: Vec<_> = BufferDiff::new(&prev, &next).map(|(x, _, _)| x).collect();
+        assert_eq!(cols, [1, 3]);
+
+        // Default row background with a red wide glyph: column 3 is empty in both buffers, yet
+        // printing '辑'(Red) blanks column 3 with Red and must be cleared back to Reset.
+        let mut prev_default = Buffer::empty(rect);
+        prev_default.set_string(0, 0, "ab重", Style::default());
+
+        let mut next_default = Buffer::empty(rect);
+        next_default.set_string(0, 0, "a", Style::default());
+        next_default.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+
+        let cols_default: Vec<_> = BufferDiff::new(&prev_default, &next_default)
+            .map(|(x, _, _)| x)
+            .collect();
+        assert_eq!(cols_default, [1, 3]);
+
+        // Same overhang triggered inside the TrailingState path when replacing a styled wide char
+        // with a narrow char followed by a wide char that overwrites the next wide char's left.
+        let mut prev_trailing = Buffer::empty(rect);
+        prev_trailing.set_string(0, 0, "你重", Style::default());
+        prev_trailing.content[0].set_bg(Color::Blue);
+
+        let mut next_trailing = Buffer::empty(rect);
+        next_trailing.set_string(0, 0, "a", Style::default());
+        next_trailing.set_string(1, 0, "好", Style::new().bg(Color::Red));
+
+        let cols_trailing: Vec<_> = BufferDiff::new(&prev_trailing, &next_trailing)
+            .map(|(x, _, _)| x)
+            .collect();
+        assert!(
+            cols_trailing.contains(&3),
+            "trailing-path overhang column 3 must be repainted, got {cols_trailing:?}"
+        );
+    }
+
+    #[test]
+    fn wide_glyph_at_row_end_does_not_cover_next_row() {
+        let rect = Rect::new(0, 0, 3, 2);
+        let mut prev = Buffer::empty(rect);
+        prev.content[2].set_symbol("你");
+        prev.content[3].set_symbol("x");
+
+        let mut next = Buffer::empty(rect);
+        next.content[2].set_symbol("a");
+        next.content[3].set_symbol("x");
+
+        let coords: Vec<_> = BufferDiff::new(&prev, &next)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        assert_eq!(coords, [(2, 0)]);
+    }
+
+    #[test]
     #[should_panic(expected = "buffer areas must have the same x, y, and width")]
     fn mismatched_widths_panics() {
         let prev = Buffer::empty(Rect::new(0, 0, 5, 1));
@@ -1048,5 +1187,127 @@ mod terminal_model {
         for vs16_width in VS16_WIDTHS {
             assert_no_artifacts(vs16_width, &prev, &next);
         }
+    }
+
+    /// When a wide glyph overwrites the leading column of a previous wide glyph whose trailing
+    /// column extends past it, the terminal blanks that overhanging column and the diff must
+    /// repaint it.
+    #[rstest]
+    #[case::cjk("辑")]
+    #[case::keycap("1️⃣")]
+    fn stale_cell_after_partially_overwritten_wide_glyph_is_repainted(#[case] replacement: &str) {
+        let mut next = Buffer::empty(Rect::new(0, 0, 4, 1));
+        next.set_string(0, 0, "a", Style::default());
+        next.set_string(1, 0, replacement, Style::default());
+        next.set_string(3, 0, "x", Style::default());
+
+        let mut prev = next.clone();
+        prev.content[1].set_symbol("b");
+        prev.content[2].set_symbol("重");
+
+        for vs16_width in VS16_WIDTHS {
+            assert_no_artifacts(vs16_width, &prev, &next);
+        }
+    }
+
+    #[test]
+    fn hidden_stale_wide_cells_in_prev_do_not_corrupt_following_columns() {
+        // ["辑", "重", "c"] -> "好 " must still erase "c" at col 2.
+        let mut prev = Buffer::empty(Rect::new(0, 0, 3, 1));
+        prev.content[0].set_symbol("辑");
+        prev.content[1].set_symbol("重");
+        prev.content[2].set_symbol("c");
+        let next = row(3, "好 ");
+        assert_eq!(
+            prev.diff(&next),
+            vec![(0, 0, &next[(0, 0)]), (2, 0, &next[(2, 0)])]
+        );
+
+        // ["辑", "重", "c", "d"] -> "好cd" must not spuriously emit col 2 ("c").
+        let mut prev_cd = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_cd.content[0].set_symbol("辑");
+        prev_cd.content[1].set_symbol("重");
+        prev_cd.content[2].set_symbol("c");
+        prev_cd.content[3].set_symbol("d");
+        let next_cd = row(4, "好cd");
+        assert_eq!(prev_cd.diff(&next_cd), vec![(0, 0, &next_cd[(0, 0)])]);
+
+        // ["辑", "重", "重", "x"] -> "好ax" must emit col 3 ("x").
+        let mut prev_xx = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_xx.content[0].set_symbol("辑");
+        prev_xx.content[1].set_symbol("重");
+        prev_xx.content[2].set_symbol("重");
+        prev_xx.content[3].set_symbol("x");
+        let next_xx = row(4, "好ax");
+        assert_eq!(
+            prev_xx.diff(&next_xx),
+            vec![
+                (0, 0, &next_xx[(0, 0)]),
+                (2, 0, &next_xx[(2, 0)]),
+                (3, 0, &next_xx[(3, 0)]),
+            ]
+        );
+
+        // With visible background on prev[2]="重", overwriting col 2 with "a" must still emit col 3
+        // (" ").
+        let mut prev_blue = prev_xx.clone();
+        prev_blue.content[2].set_style(Style::default().bg(Color::Blue));
+        let next_blank = row(4, "好a ");
+        assert_eq!(
+            prev_blue.diff(&next_blank),
+            vec![
+                (0, 0, &next_blank[(0, 0)]),
+                (2, 0, &next_blank[(2, 0)]),
+                (3, 0, &next_blank[(3, 0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn deferred_leading_cell_respects_hidden_prev_and_clears_vs16_trailing() {
+        // Style change on col 0 defers col 0 until after col 1; hidden prev[1]="重" must not
+        // prevent col 3 from refreshing after prev[2]="重"(Blue) is overwritten by "a".
+        let mut prev = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev.content[0]
+            .set_symbol("辑")
+            .set_style(Style::default().bg(Color::Blue));
+        prev.content[1].set_symbol("重");
+        prev.content[2]
+            .set_symbol("重")
+            .set_style(Style::default().bg(Color::Blue));
+        prev.content[3].set_symbol("x");
+
+        let mut next = Buffer::empty(Rect::new(0, 0, 4, 1));
+        next.set_string(0, 0, "辑", Style::default().bg(Color::Red));
+        next.set_string(2, 0, "a", Style::default());
+        assert_eq!(
+            prev.diff(&next),
+            vec![
+                (1, 0, &next[(1, 0)]),
+                (0, 0, &next[(0, 0)]),
+                (2, 0, &next[(2, 0)]),
+                (3, 0, &next[(3, 0)]),
+            ]
+        );
+
+        // VS16 replacement over ["辑", "重", "重", "x"] must still emit col 3 ("x").
+        let mut prev_vs16 = Buffer::empty(Rect::new(0, 0, 4, 1));
+        prev_vs16.content[0].set_symbol("辑");
+        prev_vs16.content[1].set_symbol("重");
+        prev_vs16.content[2].set_symbol("重");
+        prev_vs16.content[3].set_symbol("x");
+        let next_vs16 = row(4, "❤️ax");
+        assert_eq!(
+            prev_vs16.diff(&next_vs16),
+            vec![
+                (1, 0, &next_vs16[(1, 0)]),
+                (0, 0, &next_vs16[(0, 0)]),
+                (2, 0, &next_vs16[(2, 0)]),
+                (3, 0, &next_vs16[(3, 0)]),
+            ]
+        );
+
+        // Single-column VS16 case ["1️⃣", "b"] -> "❤️" must still clear col 1.
+        assert_no_artifacts_for_both_widths("1️⃣b", "❤️", 2);
     }
 }
