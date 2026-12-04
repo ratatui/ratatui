@@ -118,9 +118,10 @@ This is a quick summary of the sections below:
 
 `Buffer::resize` now preserves cells within `old_area.intersection(new_area)` at their global
 `(x, y)` coordinates, initializes newly exposed cells to `Cell::EMPTY`, and discards cells
-outside the new area. Previously, `Buffer::resize` truncated or extended `self.content` by
-linear length and overwrote `self.area` without adjusting cell positions for width or origin
-changes.
+outside the new area. Multi-width cells (including `CellDiffOption::ForcedWidth`) that are split
+across a clipped horizontal edge, along with their covered trailing cells, are reset to
+`Cell::EMPTY`. Previously, `Buffer::resize` truncated or extended `self.content` by linear length
+and overwrote `self.area` without adjusting cell positions for width or origin changes.
 
 If you only want to shift a buffer's origin while keeping its existing cells at the same
 relative positions (with unchanged width and height), update `buffer.area` directly instead of

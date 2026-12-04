@@ -578,6 +578,19 @@ mod tests {
     }
 
     #[test]
+    fn resize_resets_split_wide_cells_in_buffer_and_scrollback() {
+        let mut backend = TestBackend::with_lines(["你好", "世界", "abcd"]);
+        backend
+            .set_cursor_position(Position { x: 0, y: 2 })
+            .unwrap();
+        backend.append_lines(1).unwrap();
+
+        backend.resize(3, 3);
+        backend.assert_buffer_lines(["世 ", "abc", "   "]);
+        backend.assert_scrollback_lines(["你 "]);
+    }
+
+    #[test]
     fn assert_buffer() {
         let backend = TestBackend::new(10, 2);
         backend.assert_buffer_lines(["          "; 2]);
