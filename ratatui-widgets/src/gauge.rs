@@ -181,8 +181,14 @@ impl Gauge<'_> {
 
         // compute label value and its position
         // label is put at the center of the gauge_area
-        let default_label = Span::raw(format!("{}%", f64::round(self.ratio * 100.0)));
-        let label = self.label.as_ref().unwrap_or(&default_label);
+        let default_label;
+        let label = match &self.label {
+            Some(label) => label,
+            None => {
+                default_label = Span::raw(format!("{}%", f64::round(self.ratio * 100.0)));
+                &default_label
+            }
+        };
         let clamped_label_width = gauge_area.width.min(label.width() as u16);
         let label_col = gauge_area.left() + (gauge_area.width - clamped_label_width) / 2;
         let label_row = gauge_area.top() + gauge_area.height / 2;
@@ -441,8 +447,14 @@ impl Widget for &LineGauge<'_> {
         }
 
         let ratio = self.ratio;
-        let default_label = Line::from(format!("{:3.0}%", ratio * 100.0));
-        let label = self.label.as_ref().unwrap_or(&default_label);
+        let default_label;
+        let label = match &self.label {
+            Some(label) => label,
+            None => {
+                default_label = Line::from(format!("{:3.0}%", ratio * 100.0));
+                &default_label
+            }
+        };
         let (col, row) = buf.set_line(gauge_area.left(), gauge_area.top(), label, gauge_area.width);
         let start = col + 1;
         if start >= gauge_area.right() {
