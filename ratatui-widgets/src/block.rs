@@ -7,7 +7,6 @@
 
 use alloc::vec::Vec;
 
-use itertools::Itertools;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Alignment, Rect};
 use ratatui_core::style::{Style, Styled};
@@ -968,12 +967,10 @@ impl Block<'_> {
     /// Render titles in the center of the block
     fn render_center_titles(&self, position: TitlePosition, area: Rect, buf: &mut Buffer) {
         let area = self.titles_area(area, position);
-        let titles = self
-            .filtered_titles(position, Alignment::Center)
-            .collect_vec();
+        let titles = self.filtered_titles(position, Alignment::Center);
         // titles are rendered with a space after each title except the last one
         let total_width = titles
-            .iter()
+            .clone()
             .map(|title| Self::line_width_u16(title).saturating_add(1))
             .fold(0, u16::saturating_add)
             .saturating_sub(1);
@@ -985,9 +982,9 @@ impl Block<'_> {
         }
     }
 
-    fn render_centered_titles_without_truncation(
+    fn render_centered_titles_without_truncation<'title>(
         &self,
-        titles: Vec<&Line<'_>>,
+        titles: impl IntoIterator<Item = &'title Line<'title>>,
         total_width: u16,
         area: Rect,
         buf: &mut Buffer,
@@ -1009,9 +1006,9 @@ impl Block<'_> {
         }
     }
 
-    fn render_centered_titles_with_truncation(
+    fn render_centered_titles_with_truncation<'title>(
         &self,
-        titles: Vec<&Line<'_>>,
+        titles: impl IntoIterator<Item = &'title Line<'title>>,
         total_width: u16,
         mut area: Rect,
         buf: &mut Buffer,
@@ -1079,7 +1076,7 @@ impl Block<'_> {
         &self,
         position: TitlePosition,
         alignment: Alignment,
-    ) -> impl DoubleEndedIterator<Item = &Line<'_>> {
+    ) -> impl DoubleEndedIterator<Item = &Line<'_>> + Clone {
         self.titles
             .iter()
             .filter(move |(pos, _)| pos.unwrap_or(self.titles_position) == position)
