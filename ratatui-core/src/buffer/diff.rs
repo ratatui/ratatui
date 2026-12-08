@@ -592,6 +592,68 @@ mod tests {
     }
 
     #[test]
+    fn wide_glyph_ignores_covered_stale_trailing_style() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 3, 1);
+        let mut prev = Buffer::empty(area);
+        prev[(0, 0)]
+            .set_symbol("img")
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(3).unwrap()));
+        // Hidden under the ForcedWidth(3) span, so the terminal displays a blank here.
+        prev[(2, 0)].set_bg(Color::Blue);
+
+        let mut next = Buffer::empty(area);
+        next[(0, 0)].set_symbol("a");
+        next.set_string(1, 0, "中", Style::default());
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol()))
+                .collect::<Vec<_>>(),
+            [(0, 0, "a"), (1, 0, "中")]
+        );
+    }
+
+    #[cfg(feature = "underline-color")]
+    #[test]
+    fn wide_glyph_underline_color_change_refreshes_trailing_cell() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(Color::Blue),
+        );
+
+        let mut next = Buffer::empty(area);
+        next.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(Color::Red),
+        );
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol()))
+                .collect::<Vec<_>>(),
+            [(1, 0, " "), (0, 0, "한")]
+        );
+    }
+
+    #[test]
     fn single_cell_change() {
         let prev = Buffer::with_lines(["hello"]);
         let next = Buffer::with_lines(["hallo"]);
