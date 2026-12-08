@@ -64,7 +64,8 @@ impl StatefulWidget for &List<'_> {
             .highlight_symbol
             .as_ref()
             .unwrap_or(&default_highlight_symbol);
-        let highlight_symbol_width = highlight_symbol.width() as u16;
+        // a highlight symbol wider than the list is truncated to the list width
+        let highlight_symbol_width = (highlight_symbol.width() as u16).min(list_area.width);
         let empty_symbol = " ".repeat(highlight_symbol_width as usize);
         let empty_symbol = empty_symbol.to_line();
 
@@ -788,6 +789,18 @@ mod tests {
             "          ".into(),
             "          ".into(),
         ]);
+        assert_eq!(buffer, expected);
+    }
+
+    /// A highlight symbol wider than the list must not be drawn over the block border.
+    #[test]
+    fn highlight_symbol_wider_than_list() {
+        let list = List::new(["Item 0", "Item 1"])
+            .highlight_symbol(">>>>")
+            .block(Block::bordered());
+        let mut state = ListState::default().with_selected(Some(0));
+        let buffer = stateful_widget(list, &mut state, 5, 4);
+        let expected = Buffer::with_lines(["┌───┐", "│>>>│", "│   │", "└───┘"]);
         assert_eq!(buffer, expected);
     }
 
