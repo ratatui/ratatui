@@ -971,6 +971,39 @@ mod tests {
     }
 
     #[test]
+    fn draw_seeds_trailing_cell_background_before_painting_highlighted_wide_glyph() {
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "说", Style::default());
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "说", Style::default());
+        next.set_style(area, Style::new().bg(Color::Blue));
+
+        let updates: Vec<_> = prev.diff(&next).into_iter().collect();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|(x, y, cell)| (*x, *y, cell.symbol(), cell.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Blue), (0, 0, "说", Color::Blue)]
+        );
+
+        let output = draw_to_string(&updates);
+        let seed_move = output.find(&MoveTo(1, 0).to_string()).unwrap();
+        let repaint_move = output.find(&MoveTo(0, 0).to_string()).unwrap();
+        let seeded_space = output.find(' ').unwrap();
+        let repainted_glyph = output.find('说').unwrap();
+
+        assert!(
+            seed_move < seeded_space
+                && seeded_space < repaint_move
+                && repaint_move < repainted_glyph,
+            "trailing cell must be painted with the target background before the wide glyph: {output:?}"
+        );
+    }
+
+    #[test]
     fn draw_skips_cursor_move_after_wide_symbol_when_contiguous() {
         // The cell right after a wide glyph's trailing column is where the cursor already is.
         let wide = Cell::new("\u{1F600}"); // 😀
