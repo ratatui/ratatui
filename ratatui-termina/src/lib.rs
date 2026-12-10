@@ -287,6 +287,20 @@ where
     fn flush(&mut self) -> io::Result<()> {
         self.terminal.flush()
     }
+
+    fn supports_synchronized_update(&self) -> bool {
+        true
+    }
+
+    fn begin_synchronized_update(&mut self) -> io::Result<()> {
+        let command = decset!(SynchronizedOutput);
+        write!(self.terminal, "{command}")
+    }
+
+    fn end_synchronized_update(&mut self) -> io::Result<()> {
+        let command = decreset!(SynchronizedOutput);
+        write!(self.terminal, "{command}")
+    }
 }
 
 impl<T> ScrollByRegion for TerminaBackend<T>
@@ -654,6 +668,19 @@ mod tests {
             backend.terminal.output(),
             format!("{hide_cursor}{show_cursor}")
         );
+    }
+
+    #[test]
+    fn writes_synchronized_update_commands() {
+        let mut backend = backend();
+
+        assert!(backend.supports_synchronized_update());
+        backend.begin_synchronized_update().unwrap();
+        backend.end_synchronized_update().unwrap();
+
+        let begin = decset!(SynchronizedOutput);
+        let end = decreset!(SynchronizedOutput);
+        assert_eq!(backend.terminal.output(), format!("{begin}{end}"));
     }
 
     #[test]

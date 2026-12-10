@@ -366,6 +366,45 @@ pub trait Backend {
     /// This is distinct from [`Terminal::flush`](crate::terminal::Terminal::flush), which computes
     /// a diff between Ratatui's screen buffers and sends draw commands to the backend.
     fn flush(&mut self) -> Result<(), Self::Error>;
+
+    /// Whether this backend can wrap a frame in synchronized output (DEC private mode 2026).
+    ///
+    /// Synchronized output lets the terminal buffer a whole frame and present it atomically, so a
+    /// cursor left visible by the previous frame does not appear to ride along with the cell writes
+    /// (see issue #3002). It is also implemented by backends whose underlying terminal library
+    /// models the mode directly.
+    ///
+    /// The default implementation returns `false`. Backends that can emit the begin/end sequences
+    /// should override this to return `true` and implement
+    /// [`begin_synchronized_update`](Self::begin_synchronized_update) and
+    /// [`end_synchronized_update`](Self::end_synchronized_update). When this returns `False`,
+    /// [`Terminal`](crate::terminal::Terminal) falls back to hiding the cursor before writing the
+    /// frame diff.
+    fn supports_synchronized_update(&self) -> bool {
+        false
+    }
+
+    /// Begin a synchronized update (DEC private mode 2026, `CSI ? 2026 h`).
+    ///
+    /// While synchronized output is active, the terminal keeps rendering the last presented frame
+    /// until [`end_synchronized_update`](Self::end_synchronized_update) is called, at which point
+    /// the buffered frame is presented atomically. Backends must pair every successful begin with
+    /// an end, even when an intervening draw fails.
+    ///
+    /// The default implementation does nothing. Only call this when
+    /// [`supports_synchronized_update`](Self::supports_synchronized_update) returns `true`.
+    fn begin_synchronized_update(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// End a synchronized update (DEC private mode 2026, `CSI ? 2026 l`).
+    ///
+    /// Presents the frame buffered since
+    /// [`begin_synchronized_update`](Self::begin_synchronized_update) atomically. The default
+    /// implementation does nothing.
+    fn end_synchronized_update(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// A [`Backend`] that can scroll a region of the screen without affecting the rows outside it.

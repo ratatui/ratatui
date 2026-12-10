@@ -33,27 +33,34 @@ fn backend_termion_should_only_write_diffs() -> Result<(), Box<dyn std::error::E
     let expected = {
         use ratatui::termion::{color, cursor, style};
         let mut s = String::new();
+        // Each frame is wrapped in synchronized output (DEC private mode 2026).
         // First draw
+        s.push_str("\x1b[?2026h");
         write!(s, "{}", cursor::Goto(1, 1))?;
         s.push('a');
         write!(s, "{}", color::Fg(color::Reset))?;
         write!(s, "{}", color::Bg(color::Reset))?;
         write!(s, "{}", style::Reset)?;
         write!(s, "{}", cursor::Hide)?;
+        s.push_str("\x1b[?2026l");
         // Second draw
+        s.push_str("\x1b[?2026h");
         write!(s, "{}", cursor::Goto(2, 1))?;
         s.push('b');
         write!(s, "{}", color::Fg(color::Reset))?;
         write!(s, "{}", color::Bg(color::Reset))?;
         write!(s, "{}", style::Reset)?;
         write!(s, "{}", cursor::Hide)?;
+        s.push_str("\x1b[?2026l");
         // Third draw
+        s.push_str("\x1b[?2026h");
         write!(s, "{}", cursor::Goto(3, 1))?;
         s.push('c');
         write!(s, "{}", color::Fg(color::Reset))?;
         write!(s, "{}", color::Bg(color::Reset))?;
         write!(s, "{}", style::Reset)?;
         write!(s, "{}", cursor::Hide)?;
+        s.push_str("\x1b[?2026l");
         // Terminal drop
         write!(s, "{}", cursor::Show)?;
         s

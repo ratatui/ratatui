@@ -1,5 +1,5 @@
 use crate::backend::Backend;
-use crate::layout::Position;
+use crate::layout::{Position, Rect};
 use crate::terminal::{CompletedFrame, CursorVisibility, Frame, Terminal};
 
 impl<B: Backend> Terminal<B> {
@@ -292,13 +292,67 @@ impl<B: Backend> Terminal<B> {
         &mut self,
         cursor_position: Option<Position>,
     ) -> Result<CompletedFrame<'_>, B::Error> {
+        // Wrap the whole frame in synchronized output when the backend supports it. The terminal
+        // presents the buffered frame atomically, so a cursor left visible by the previous frame
+        // does not ride along with the cell writes (see issue #3002). This also avoids the
+        // Hide+Show pair that would re-arm the cursor blink that #2752 removed.
+        //
+        // Backends without synchronized output fall back to hiding a known-visible cursor before
+        // the diff. That fallback is coordinated with the cursor handling below so a frame that
+        // drops the cursor does not emit Hide twice.
+        let synchronized = self.backend.supports_synchronized_update();
+        if synchronized {
+            self.backend.begin_synchronized_update()?;
+        }
+
+        // `CompletedFrame` borrows `self`, so the inner helper cannot return it while we still
+        // need to end the synchronized update. Run the frame body, end the update, and only then
+        // construct the completed frame.
+        let result = self.apply_buffer_body(cursor_position, synchronized);
+
+        if synchronized {
+            // Always end a successfully begun synchronized update, even when the frame failed
+            // part-way through, so the terminal is not left buffering output indefinitely.
+            let end_result = self.backend.end_synchronized_update();
+            match (&result, end_result) {
+                (Err(_), _) => return Err(result.expect_err("checked above")),
+                (_, Err(err)) => return Err(err),
+                _ => {}
+            }
+        }
+
+        result.map(|(area, count)| CompletedFrame {
+            buffer: &self.buffers[1 - self.current],
+            area,
+            count,
+        })
+    }
+
+    fn apply_buffer_body(
+        &mut self,
+        cursor_position: Option<Position>,
+        synchronized: bool,
+    ) -> Result<(Rect, usize), B::Error> {
+        let mut hid_for_frame = false;
+        if !synchronized
+            && self.cursor_visibility == CursorVisibility::Visible
+            && self.has_buffer_updates()
+        {
+            self.hide_cursor()?;
+            hid_for_frame = true;
+        }
+
         // Apply the buffer diff to the backend (this is the terminal's "flush" step, distinct
         // from `Backend::flush` below which flushes the backend's output).
         self.flush()?;
 
         // The cursor position can only be changed after the frame is flushed to stdout.
         match cursor_position {
-            None => self.hide_cursor()?,
+            None => {
+                if !hid_for_frame {
+                    self.hide_cursor()?;
+                }
+            }
             Some(position) => {
                 // Only emit `Show` when the cursor is not known to be visible. Re-showing an
                 // already-visible cursor is a redundant escape sequence that some terminals treat
@@ -327,16 +381,13 @@ impl<B: Backend> Terminal<B> {
             self.cursor_visibility = CursorVisibility::Visible;
         }
 
-        let completed_frame = CompletedFrame {
-            buffer: &self.buffers[1 - self.current],
-            area: self.last_known_area,
-            count: self.frame_count,
-        };
+        let area = self.last_known_area;
+        let count = self.frame_count;
 
         // increment frame count before returning from draw
         self.frame_count = self.frame_count.wrapping_add(1);
 
-        Ok(completed_frame)
+        Ok((area, count))
     }
 }
 
@@ -541,6 +592,113 @@ mod tests {
         assert_eq!(terminal.backend().show_cursor_count(), 1);
         assert_eq!(terminal.backend().hide_cursor_count(), 1);
         assert_eq!(terminal.cursor_visibility, CursorVisibility::Visible);
+    }
+
+    /// Backends without synchronized output hide a known-visible cursor before writing cells.
+    ///
+    /// A visible cursor would follow the writes around the screen, so the fallback path hides it
+    /// first and shows it again afterwards. See issue #3002.
+    #[test]
+    fn draw_hides_the_cursor_before_writing_cells_without_synchronized_update() {
+        let mut terminal = Terminal::new(TestBackend::new(3, 2)).unwrap();
+
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        assert_eq!(terminal.backend().hide_cursor_count(), 0);
+
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(1, 0)] = Cell::new("x");
+                frame.set_cursor_position((0, 0));
+            })
+            .unwrap();
+        assert_eq!(
+            terminal.backend().hide_cursor_count(),
+            1,
+            "the cursor is hidden before the changed cells are written"
+        );
+        assert!(terminal.backend().cursor_visible());
+        assert_eq!(terminal.cursor_visibility, CursorVisibility::Visible);
+    }
+
+    /// A frame that drops the cursor after the fallback hide does not emit Hide twice.
+    #[test]
+    fn draw_does_not_hide_twice_when_cursor_is_dropped() {
+        let mut terminal = Terminal::new(TestBackend::new(3, 2)).unwrap();
+
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        let hides_before = terminal.backend().hide_cursor_count();
+
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(1, 0)] = Cell::new("x");
+            })
+            .unwrap();
+
+        assert_eq!(terminal.backend().hide_cursor_count(), hides_before + 1);
+        assert_eq!(terminal.cursor_visibility, CursorVisibility::Hidden);
+    }
+
+    /// Backends with synchronized output wrap the frame instead of hiding the cursor.
+    ///
+    /// This keeps #2752 intact on changed frames: no Hide, and no redundant Show.
+    #[test]
+    fn draw_uses_synchronized_update_without_hiding_the_cursor() {
+        let mut backend = TestBackend::new(3, 2);
+        backend.set_synchronized_update_support(true);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        let hides = terminal.backend().hide_cursor_count();
+        let shows = terminal.backend().show_cursor_count();
+        let begins = terminal.backend().begin_synchronized_update_count();
+
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(1, 0)] = Cell::new("x");
+                frame.set_cursor_position((0, 0));
+            })
+            .unwrap();
+
+        assert_eq!(terminal.backend().hide_cursor_count(), hides);
+        assert_eq!(terminal.backend().show_cursor_count(), shows);
+        assert_eq!(
+            terminal.backend().begin_synchronized_update_count(),
+            begins + 1
+        );
+        assert_eq!(
+            terminal.backend().end_synchronized_update_count(),
+            terminal.backend().begin_synchronized_update_count()
+        );
+        assert!(!terminal.backend().synchronized_update_active());
+        assert!(terminal.backend().cursor_visible());
+    }
+
+    /// An unchanged frame writes nothing, so the cursor is neither hidden nor re-shown.
+    ///
+    /// Hiding and re-showing it for an empty diff would re-arm the cursor blink, which is what
+    /// #2752 avoided. See issue #3002.
+    #[test]
+    fn draw_does_not_touch_the_cursor_when_nothing_changed() {
+        let mut terminal = Terminal::new(TestBackend::new(3, 2)).unwrap();
+
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        let hides = terminal.backend().hide_cursor_count();
+        let shows = terminal.backend().show_cursor_count();
+
+        // Same buffer contents, same cursor position: the diff is empty.
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        assert_eq!(terminal.backend().hide_cursor_count(), hides);
+        assert_eq!(terminal.backend().show_cursor_count(), shows);
     }
 
     /// When the render callback returns an error, `try_draw` does not update the terminal.
