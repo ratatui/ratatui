@@ -102,13 +102,19 @@ impl<'a, W: Write> CellWriter<'a, W> {
         Ok(())
     }
 
-    /// Sets the foreground and background colors if either differs from the last cell.
+    /// Sends whichever of the foreground and background colors differ from the last cell, in one
+    /// command when both do.
     ///
-    /// Both go in one command because a cell's colors usually change together.
+    /// Text often changes foreground on an unchanged background (e.g. syntax highlighting), where
+    /// resending both makes drawing slower and the output about 50% larger.
     #[inline]
     fn set_colors(&mut self, fg: Color, bg: Color) -> io::Result<()> {
         if fg != self.fg || bg != self.bg {
-            let colors = CrosstermColors::new(fg.into_crossterm(), bg.into_crossterm());
+            // `None` leaves that color as it is.
+            let colors = CrosstermColors {
+                foreground: (fg != self.fg).then(|| fg.into_crossterm()),
+                background: (bg != self.bg).then(|| bg.into_crossterm()),
+            };
             self.queue(SetColors(colors))?;
             self.fg = fg;
             self.bg = bg;
@@ -370,6 +376,30 @@ mod tests {
         .unwrap();
         expected.extend(reset_output().bytes());
         assert_eq!(actual, String::from_utf8(expected).unwrap());
+    }
+
+    #[rstest]
+    #[case::neither(Color::Red, Color::Blue, "")]
+    #[case::foreground(Color::Green, Color::Blue, "\x1b[38;5;2m")]
+    #[case::background(Color::Red, Color::Yellow, "\x1b[48;5;3m")]
+    #[case::both(Color::Green, Color::Yellow, "\x1b[38;5;2;48;5;3m")]
+    #[case::foreground_reset(Color::Reset, Color::Blue, "\x1b[39m")]
+    #[case::background_reset(Color::Red, Color::Reset, "\x1b[49m")]
+    fn draw_sends_only_changed_colors(
+        #[case] fg: Color,
+        #[case] bg: Color,
+        #[case] expected: &str,
+    ) {
+        let mut a = Cell::new("a");
+        a.set_fg(Color::Red).set_bg(Color::Blue);
+        let mut b = Cell::new("b");
+        b.set_fg(fg).set_bg(bg);
+
+        let output = draw_to_string(&[(0, 0, &a), (1, 0, &b)]);
+
+        let (_, after_a) = output.split_once('a').unwrap();
+        let (between, _) = after_a.split_once('b').unwrap();
+        assert_eq!(between, expected);
     }
 
     #[test]
