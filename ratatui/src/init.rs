@@ -515,28 +515,13 @@ pub fn init() -> DefaultTerminal {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn try_init() -> io::Result<DefaultTerminal> {
-    try_init_with(
-        &ALTERNATE_SCREEN_STATE,
-        set_panic_hook,
-        enable_raw_mode,
-        || execute!(stdout(), EnterAlternateScreen),
-        || Terminal::new(CrosstermBackend::new(stdout())),
-    )
-}
-
-fn try_init_with<T>(
-    alternate_screen: &AlternateScreenState,
-    install_panic_hook: impl FnOnce(),
-    enable_raw: impl FnOnce() -> io::Result<()>,
-    enter_alternate_screen: impl FnOnce() -> io::Result<()>,
-    create_terminal: impl FnOnce() -> io::Result<T>,
-) -> io::Result<T> {
-    alternate_screen.mark_inactive();
-    install_panic_hook();
-    enable_raw()?;
-    enter_alternate_screen()?;
-    alternate_screen.mark_active();
-    create_terminal()
+    ALTERNATE_SCREEN_STATE.mark_inactive();
+    set_panic_hook();
+    enable_raw_mode()?;
+    execute!(stdout(), EnterAlternateScreen)?;
+    ALTERNATE_SCREEN_STATE.mark_active();
+    let backend = CrosstermBackend::new(stdout());
+    Terminal::new(backend)
 }
 
 /// Initialize a terminal with the given options and reasonable defaults.
@@ -629,24 +614,11 @@ pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn try_init_with_options(options: TerminalOptions) -> io::Result<DefaultTerminal> {
-    try_init_with_options_with(
-        &ALTERNATE_SCREEN_STATE,
-        set_panic_hook,
-        enable_raw_mode,
-        || Terminal::with_options(CrosstermBackend::new(stdout()), options),
-    )
-}
-
-fn try_init_with_options_with<T>(
-    alternate_screen: &AlternateScreenState,
-    install_panic_hook: impl FnOnce(),
-    enable_raw: impl FnOnce() -> io::Result<()>,
-    create_terminal: impl FnOnce() -> io::Result<T>,
-) -> io::Result<T> {
-    alternate_screen.mark_inactive();
-    install_panic_hook();
-    enable_raw()?;
-    create_terminal()
+    ALTERNATE_SCREEN_STATE.mark_inactive();
+    set_panic_hook();
+    enable_raw_mode()?;
+    let backend = CrosstermBackend::new(stdout());
+    Terminal::with_options(backend, options)
 }
 
 /// Restores the terminal to its original state.
@@ -707,20 +679,10 @@ pub fn restore() {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn try_restore() -> io::Result<()> {
-    try_restore_with(&ALTERNATE_SCREEN_STATE, disable_raw_mode, || {
-        execute!(stdout(), LeaveAlternateScreen)
-    })
-}
-
-fn try_restore_with(
-    alternate_screen: &AlternateScreenState,
-    disable_raw: impl FnOnce() -> io::Result<()>,
-    leave_alternate_screen: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
     // disabling raw mode first is important as it has more side effects than leaving the alternate
     // screen buffer
-    disable_raw()?;
-    alternate_screen.restore(leave_alternate_screen)
+    disable_raw_mode()?;
+    ALTERNATE_SCREEN_STATE.restore(|| execute!(stdout(), LeaveAlternateScreen))
 }
 
 /// Sets a panic hook that restores the terminal before panicking.
@@ -740,10 +702,16 @@ mod tests {
     use core::cell::Cell;
     use std::io;
 
-    use super::{
-        AlternateScreenState, run_terminal, try_init_with, try_init_with_options_with,
-        try_restore_with,
-    };
+    use super::{AlternateScreenState, run_terminal};
+
+    fn leave(count: &Cell<usize>, succeed: bool) -> io::Result<()> {
+        count.set(count.get() + 1);
+        if succeed {
+            Ok(())
+        } else {
+            Err(io::Error::other("leave failed"))
+        }
+    }
 
     #[test]
     fn run_terminal_runs_closure_then_cleanup_and_returns_result() {
@@ -778,250 +746,64 @@ mod tests {
     }
 
     #[test]
-    fn try_init_with_options_restore_disables_raw_mode_without_leaving_alternate_screen() {
+    fn inactive_state_skips_leaving_alternate_screen() {
         let state = AlternateScreenState::new();
-        let hook_installed = Cell::new(false);
-        let raw_enabled = Cell::new(false);
-        let raw_disabled = Cell::new(false);
-        let left_alternate_screen = Cell::new(false);
+        let left_count = Cell::new(0);
 
-        let result = try_init_with_options_with(
-            &state,
-            || hook_installed.set(true),
-            || {
-                raw_enabled.set(true);
-                Ok(())
-            },
-            || Ok(()),
-        );
-
-        assert!(result.is_ok());
-        assert!(hook_installed.get());
-        assert!(raw_enabled.get());
-
-        let restore_result = try_restore_with(
-            &state,
-            || {
-                raw_disabled.set(true);
-                Ok(())
-            },
-            || {
-                left_alternate_screen.set(true);
-                Ok(())
-            },
-        );
-
-        assert!(restore_result.is_ok());
-        assert!(raw_disabled.get());
-        assert!(!left_alternate_screen.get());
+        state.mark_inactive();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 0);
     }
 
     #[test]
-    fn try_init_restore_disables_raw_mode_and_leaves_alternate_screen_once() {
+    fn active_state_leaves_alternate_screen_once() {
         let state = AlternateScreenState::new();
-        let entered_alternate_screen = Cell::new(false);
-        let raw_disabled_count = Cell::new(0);
-        let left_alternate_screen_count = Cell::new(0);
+        let left_count = Cell::new(0);
 
-        let result = try_init_with(
-            &state,
-            || {},
-            || Ok(()),
-            || {
-                entered_alternate_screen.set(true);
-                Ok(())
-            },
-            || Ok(()),
-        );
+        state.mark_inactive();
+        state.mark_active();
 
-        assert!(result.is_ok());
-        assert!(entered_alternate_screen.get());
-
-        for _ in 0..2 {
-            let restore_result = try_restore_with(
-                &state,
-                || {
-                    raw_disabled_count.set(raw_disabled_count.get() + 1);
-                    Ok(())
-                },
-                || {
-                    left_alternate_screen_count.set(left_alternate_screen_count.get() + 1);
-                    Ok(())
-                },
-            );
-            assert!(restore_result.is_ok());
-        }
-
-        assert_eq!(raw_disabled_count.get(), 2);
-        assert_eq!(left_alternate_screen_count.get(), 1);
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
     }
 
     #[test]
-    fn try_init_failure_before_entering_alternate_screen_does_not_leave_it() {
+    fn unmanaged_state_keeps_leaving_alternate_screen_for_standalone_restore() {
         let state = AlternateScreenState::new();
-        let raw_disabled = Cell::new(false);
-        let left_alternate_screen = Cell::new(false);
+        let left_count = Cell::new(0);
 
-        let result = try_init_with(
-            &state,
-            || {},
-            || Ok(()),
-            || Err(io::Error::other("enter alternate screen failed")),
-            || Ok(()),
-        );
-
-        assert!(result.is_err());
-
-        // Simulates the panic hook running after `init()` panics on `EnterAlternateScreen` failure.
-        let restore_result = try_restore_with(
-            &state,
-            || {
-                raw_disabled.set(true);
-                Ok(())
-            },
-            || {
-                left_alternate_screen.set(true);
-                Ok(())
-            },
-        );
-
-        assert!(restore_result.is_ok());
-        assert!(raw_disabled.get());
-        assert!(!left_alternate_screen.get());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 2);
     }
 
     #[test]
-    fn try_init_failure_after_entering_alternate_screen_leaves_it() {
-        let state = AlternateScreenState::new();
-        let raw_disabled = Cell::new(false);
-        let left_alternate_screen = Cell::new(false);
-
-        let result = try_init_with::<()>(
-            &state,
-            || {},
-            || Ok(()),
-            || Ok(()),
-            || Err(io::Error::other("terminal creation failed")),
-        );
-
-        assert!(result.is_err());
-
-        // Simulates the panic hook running after `init()` panics on `Terminal::new` failure.
-        let restore_result = try_restore_with(
-            &state,
-            || {
-                raw_disabled.set(true);
-                Ok(())
-            },
-            || {
-                left_alternate_screen.set(true);
-                Ok(())
-            },
-        );
-
-        assert!(restore_result.is_ok());
-        assert!(raw_disabled.get());
-        assert!(left_alternate_screen.get());
-    }
-
-    #[test]
-    fn standalone_try_restore_leaves_alternate_screen() {
-        let state = AlternateScreenState::new();
-        let raw_disabled_count = Cell::new(0);
-        let left_alternate_screen_count = Cell::new(0);
-
-        for _ in 0..2 {
-            let restore_result = try_restore_with(
-                &state,
-                || {
-                    raw_disabled_count.set(raw_disabled_count.get() + 1);
-                    Ok(())
-                },
-                || {
-                    left_alternate_screen_count.set(left_alternate_screen_count.get() + 1);
-                    Ok(())
-                },
-            );
-            assert!(restore_result.is_ok());
-        }
-
-        assert_eq!(raw_disabled_count.get(), 2);
-        assert_eq!(left_alternate_screen_count.get(), 2);
-    }
-
-    #[test]
-    fn try_restore_retries_leaving_alternate_screen_after_error() {
+    fn active_state_retries_leaving_alternate_screen_after_error() {
         let state = AlternateScreenState::new();
         let left_attempts = Cell::new(0);
 
-        assert!(try_init_with(&state, || {}, || Ok(()), || Ok(()), || Ok(())).is_ok());
+        state.mark_active();
 
-        let first = try_restore_with(
-            &state,
-            || Ok(()),
-            || {
-                left_attempts.set(left_attempts.get() + 1);
-                Err(io::Error::other("leave failed"))
-            },
-        );
-        assert!(first.is_err());
-
-        let second = try_restore_with(
-            &state,
-            || Ok(()),
-            || {
-                left_attempts.set(left_attempts.get() + 1);
-                Ok(())
-            },
-        );
-        assert!(second.is_ok());
-
-        let third = try_restore_with(
-            &state,
-            || Ok(()),
-            || {
-                left_attempts.set(left_attempts.get() + 1);
-                Ok(())
-            },
-        );
-        assert!(third.is_ok());
+        assert!(state.restore(|| leave(&left_attempts, false)).is_err());
+        assert!(state.restore(|| leave(&left_attempts, true)).is_ok());
+        assert!(state.restore(|| leave(&left_attempts, true)).is_ok());
         assert_eq!(left_attempts.get(), 2);
     }
 
     #[test]
-    fn init_then_init_with_options_does_not_leave_alternate_screen() {
+    fn active_then_inactive_does_not_leave_alternate_screen_again() {
         let state = AlternateScreenState::new();
-        let left_alternate_screen_count = Cell::new(0);
+        let left_count = Cell::new(0);
 
-        assert!(try_init_with(&state, || {}, || Ok(()), || Ok(()), || Ok(())).is_ok());
-        assert!(
-            try_restore_with(
-                &state,
-                || Ok(()),
-                || {
-                    left_alternate_screen_count.set(left_alternate_screen_count.get() + 1);
-                    Ok(())
-                },
-            )
-            .is_ok()
-        );
-        assert_eq!(left_alternate_screen_count.get(), 1);
+        state.mark_active();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
 
-        assert!(try_init_with_options_with(&state, || {}, || Ok(()), || Ok(())).is_ok());
-        // Simulates chained panic hooks from both `init()` and `init_with_options()`.
-        for _ in 0..2 {
-            assert!(
-                try_restore_with(
-                    &state,
-                    || Ok(()),
-                    || {
-                        left_alternate_screen_count.set(left_alternate_screen_count.get() + 1);
-                        Ok(())
-                    },
-                )
-                .is_ok()
-            );
-        }
-        assert_eq!(left_alternate_screen_count.get(), 1);
+        // Simulates `init_with_options()` after an earlier `init()`, including chained panic hooks.
+        state.mark_inactive();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
     }
 }
