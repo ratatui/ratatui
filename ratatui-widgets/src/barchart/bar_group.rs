@@ -110,7 +110,10 @@ impl<'a> BarGroup<'a> {
         if let Some(label) = &self.label {
             // align the label. Necessary to do it this way as we don't want to set the style
             // of the whole area, just the label area
-            let width = label.width() as u16;
+            //
+            // The label is truncated to the area so that a group label wider than its group
+            // cannot overwrite the neighbouring groups or render outside the widget.
+            let width = label.width().min(area.width as usize) as u16;
             let area = match label.alignment {
                 Some(Alignment::Center) => Rect {
                     x: area.x + (area.width.saturating_sub(width)) / 2,

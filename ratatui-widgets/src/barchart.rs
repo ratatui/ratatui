@@ -524,6 +524,10 @@ impl BarChart<'_> {
             .max()
             .unwrap_or(0) as u16;
 
+        // The label column cannot be wider than the chart area itself. Without this clamp a
+        // label longer than the area is written past the widget's right edge.
+        let label_size = label_size.min(area.width);
+
         let label_x = area.x;
         let bars_area = {
             let margin = u16::from(label_size != 0);
@@ -1227,6 +1231,61 @@ mod tests {
             "  G",
         ]);
         assert_eq!(buffer, expected);
+    }
+
+    /// A group label wider than its group is truncated to the group instead of overwriting
+    /// the label of the next group.
+    #[test]
+    fn group_label_is_truncated_to_the_group_width() {
+        let chart = BarChart::default()
+            .data(
+                BarGroup::default()
+                    .label("long label")
+                    .bars(&[Bar::default().value(1)]),
+            )
+            .data(
+                BarGroup::default()
+                    .label("B")
+                    .bars(&[Bar::default().value(1)]),
+            );
+
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 4));
+        chart.render(buffer.area, &mut buffer);
+        #[rustfmt::skip]
+        let expected = Buffer::with_lines([
+            "█ █         ",
+            "█ █         ",
+            "1 1         ",
+            "l B         ",
+        ]);
+        assert_eq!(buffer, expected);
+    }
+
+    /// The bar label column is wider than this chart. Labels must be clipped to the chart
+    /// area instead of being written past its right edge.
+    #[test]
+    fn horizontal_bar_labels_stay_within_a_narrow_area() {
+        let area = Rect::new(5, 3, 2, 3);
+        let buffer_area = Rect::new(0, 0, 12, 8);
+        let mut buffer = Buffer::filled(buffer_area, ratatui_core::buffer::Cell::new("x"));
+        let expected = buffer.clone();
+
+        BarChart::default()
+            .direction(Direction::Horizontal)
+            .data(BarGroup::default().bars(&[Bar::with_label("wide", 3)]))
+            .render(area, &mut buffer);
+
+        for y in buffer_area.top()..buffer_area.bottom() {
+            for x in buffer_area.left()..buffer_area.right() {
+                if !area.contains((x, y).into()) {
+                    assert_eq!(
+                        buffer[(x, y)],
+                        expected[(x, y)],
+                        "cell ({x}, {y}) outside {area:?} was written"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
