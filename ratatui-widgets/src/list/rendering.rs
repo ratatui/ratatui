@@ -117,7 +117,8 @@ impl StatefulWidget for &List<'_> {
                     } else {
                         &empty_symbol
                     };
-                    let highlight_area = Rect::new(x, y + j as u16, highlight_symbol_width, 1);
+                    let highlight_width = highlight_symbol_width.min(row_area.width);
+                    let highlight_area = Rect::new(x, y + j as u16, highlight_width, 1);
                     line.render(highlight_area, buf);
                 }
             }
@@ -789,6 +790,15 @@ mod tests {
             "          ".into(),
         ]);
         assert_eq!(buffer, expected);
+    }
+
+    #[test]
+    fn highlight_symbol_is_clamped_to_area() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 1));
+        let mut state = ListState::default().with_selected(Some(0));
+        let list = List::new(["Item 0"]).highlight_symbol(">>");
+        StatefulWidget::render(list, Rect::new(0, 0, 1, 1), &mut buffer, &mut state);
+        assert_eq!(buffer, Buffer::with_lines([">  "]));
     }
 
     #[test]
