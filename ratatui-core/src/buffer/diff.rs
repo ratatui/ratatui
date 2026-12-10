@@ -22,6 +22,9 @@ pub struct BufferDiff<'prev, 'next> {
     /// End of the previous cells that sat under a wide glyph which has since been overwritten.
     /// The terminal shows blanks there, whatever the previous buffer holds.
     covered: usize,
+    /// End of the covered range where blank cells must be emitted unconditionally because an
+    /// overwritten or overwriting glyph carried a style visible on blank cells.
+    forced_covered: usize,
 }
 
 /// Tracks pending trailing-cell yields for a wide character update.
@@ -74,6 +77,38 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
             pos: 0,
             trailing: None,
             covered: 0,
+            forced_covered: 0,
+        }
+    }
+
+    /// Marks any previous wide glyph partially overwritten inside `[start, span_end)` whose
+    /// trailing columns extend beyond `span_end` so those orphaned columns are repainted.
+    fn cover_overwritten_trailing(
+        &mut self,
+        start: usize,
+        span_end: usize,
+        written: &Cell,
+        len: usize,
+    ) {
+        let width = usize::from(self.area.width);
+        let row_end = (start / width + 1).saturating_mul(width).min(len);
+        let span_end = span_end.min(row_end);
+        let written_visible = style_is_visible_on_blank(written);
+
+        for k in start..span_end {
+            if k < self.covered {
+                continue;
+            }
+            let prev_cell = &self.prev[k];
+            let prev_end = k
+                .saturating_add(prev_cell.cell_width() as usize)
+                .min(row_end);
+            if prev_end > span_end {
+                self.covered = self.covered.max(prev_end);
+                if written_visible || style_is_visible_on_blank(prev_cell) {
+                    self.forced_covered = self.forced_covered.max(prev_end);
+                }
+            }
         }
     }
 
@@ -86,6 +121,44 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
 
         (x as u16, y as u16)
     }
+    /// Yields the next pending cell from `self.trailing`, or finishes trailing state and
+    /// emits its deferred leading cell.
+    fn next_trailing(&mut self, len: usize) -> Option<(u16, u16, &'next Cell)> {
+        let TrailingState {
+            next_index,
+            end,
+            force,
+            deferred_leading_cell,
+        } = self.trailing.as_mut()?;
+
+        while *next_index < *end {
+            let j = *next_index;
+            // Advance past this cell; if it is wide, also skip its own trailing column
+            // so the main loop does not emit a spurious EMPTY write over it.
+            let cell_width = self.next[j].cell_width().max(1) as usize;
+            let span_end = (j + cell_width).min(len);
+            *next_index += cell_width;
+            *end = (*end).max(*next_index).min(len);
+
+            if !is_skip(&self.next[j]) && (*force || self.prev[j].symbol() != self.next[j].symbol())
+            {
+                if cell_width > 1 {
+                    self.cover_overwritten_trailing(j, span_end, &self.next[j], len);
+                }
+                let (tx, ty) = self.pos_of(j);
+                return Some((tx, ty, &self.next[j]));
+            }
+        }
+
+        // Resume after the wide glyph, repainting its deferred leading cell first.
+        self.pos = *end;
+        let deferred_leading_cell = deferred_leading_cell.take();
+        self.trailing = None;
+        deferred_leading_cell.map(|i| {
+            let (x, y) = self.pos_of(i);
+            (x, y, &self.next[i])
+        })
+    }
 }
 
 impl<'next> Iterator for BufferDiff<'_, 'next> {
@@ -95,37 +168,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
         let len = self.next.len().min(self.prev.len());
 
         // First, yield any pending trailing cells.
-        if let Some(TrailingState {
-            next_index,
-            end,
-            force,
-            deferred_leading_cell,
-        }) = &mut self.trailing
-        {
-            while *next_index < *end {
-                let j = *next_index;
-                // Advance past this cell; if it is wide, also skip its own trailing column
-                // so the main loop does not emit a spurious EMPTY write over it.
-                let cell_width = self.next[j].cell_width().max(1) as usize;
-                *next_index += cell_width;
-                *end = (*end).max(*next_index).min(len);
-
-                if !is_skip(&self.next[j])
-                    && (*force || self.prev[j].symbol() != self.next[j].symbol())
-                {
-                    let (tx, ty) = self.pos_of(j);
-                    return Some((tx, ty, &self.next[j]));
-                }
-            }
-
-            // Resume after the wide glyph, repainting its deferred leading cell first.
-            self.pos = *end;
-            let deferred_leading_cell = deferred_leading_cell.take();
-            self.trailing = None;
-            if let Some(i) = deferred_leading_cell {
-                let (x, y) = self.pos_of(i);
-                return Some((x, y, &self.next[i]));
-            }
+        if let Some(item) = self.next_trailing(len) {
+            return Some(item);
         }
         while self.pos < len {
             let i = self.pos;
@@ -143,25 +187,28 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                 _ if is_skip(current) => {}
 
                 CellDiffOption::ForcedWidth(width) => {
-                    self.pos = self
-                        .pos
-                        .saturating_add(width.get().saturating_sub(1) as usize);
-                    if current != previous {
+                    let w = width.get() as usize;
+                    self.pos = self.pos.saturating_add(w.saturating_sub(1));
+                    if current != previous || i < self.forced_covered {
+                        let span_end = i.saturating_add(w).min(len);
+                        self.cover_overwritten_trailing(i, span_end, current, len);
                         let (x, y) = self.pos_of(i);
                         return Some((x, y, &self.next[i]));
                     }
                 }
                 CellDiffOption::None | CellDiffOption::AlwaysUpdate => {
                     let cell_width = current.cell_width() as usize;
-                    if matches!(current.diff_option, CellDiffOption::None) && current == previous {
+                    if i >= self.forced_covered
+                        && matches!(current.diff_option, CellDiffOption::None)
+                        && current == previous
+                    {
                         // Equal cells still need to account for multi-width skip.
                         self.pos += cell_width.saturating_sub(1);
                         continue;
                     }
 
                     let previous_width = previous.cell_width() as usize;
-                    let previous_style_is_visible_on_blank = previous.bg != Color::Reset
-                        || previous.modifier.intersects(VISIBLE_ON_BLANK);
+                    let previous_style_is_visible_on_blank = style_is_visible_on_blank(previous);
 
                     // Clear stale styles from an unchanged wide glyph's trailing cells before
                     // repainting it.
@@ -170,9 +217,11 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         && current.style() != previous.style()
                         && previous_style_is_visible_on_blank
                     {
+                        let trailing_end = (i + cell_width).min(len);
+                        self.cover_overwritten_trailing(i, trailing_end, current, len);
                         self.trailing = Some(TrailingState {
                             next_index: i + 1,
-                            end: (i + cell_width).min(len),
+                            end: trailing_end,
                             force: true,
                             deferred_leading_cell: Some(i),
                         });
@@ -185,6 +234,7 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
 
                     if uncertain_width {
                         let trailing_end = (i + cell_width).min(len);
+                        self.cover_overwritten_trailing(i, trailing_end, current, len);
                         self.trailing = Some(TrailingState {
                             next_index: i + 1,
                             end: trailing_end,
@@ -194,6 +244,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         // Recurses once and returns the deferred leading cell.
                         return self.next();
                     } else if cell_width > 1 {
+                        let span_end = (i + cell_width).min(len);
+                        self.cover_overwritten_trailing(i, span_end, current, len);
                         self.pos += cell_width.saturating_sub(1);
                     } else if previous_width > cell_width && previous_style_is_visible_on_blank {
                         // The previous wide character's style is visible on blank cells, so the
@@ -209,7 +261,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         });
                     } else {
                         // single-width character, no position adjustment needed
-                        self.covered = self.covered.max(i + previous_width).min(len);
+                        let span_end = (i + cell_width.max(1)).min(len);
+                        self.cover_overwritten_trailing(i, span_end, current, len);
                     }
 
                     let (x, y) = self.pos_of(i);
@@ -220,6 +273,11 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
 
         None
     }
+}
+
+/// Returns `true` if `cell` has a style visually apparent even on a blank cell.
+fn style_is_visible_on_blank(cell: &Cell) -> bool {
+    cell.bg != Color::Reset || cell.modifier.intersects(VISIBLE_ON_BLANK)
 }
 
 /// Returns `true` if terminals disagree on how many columns `symbol` occupies.
@@ -788,6 +846,141 @@ mod tests {
         let prev = Buffer::empty(Rect::new(0, 0, 5, 1));
         let next = Buffer::empty(Rect::new(0, 0, 10, 1));
         BufferDiff::new(&prev, &next);
+    }
+
+    /// Regression test for <https://github.com/ratatui/ratatui/issues/2933>.
+    ///
+    /// When a wide glyph overwrites the leading cell of an earlier wide glyph, the terminal erases
+    /// the entire earlier glyph including its trailing cell beyond the new glyph. Even if `prev`
+    /// and `next` hold the same cell in that orphaned column, the diff must repaint it.
+    #[test]
+    fn wide_glyph_overwriting_left_half_of_wide_glyph_repaints_orphaned_half() {
+        use crate::style::{Color, Style};
+
+        let rect = Rect::new(0, 0, 6, 1);
+        let row_style = Style::new().bg(Color::Blue);
+
+        let mut prev = Buffer::empty(rect);
+        prev.set_style(rect, row_style);
+        prev.set_string(0, 0, "ab重", row_style);
+
+        let mut next = Buffer::empty(rect);
+        next.set_style(rect, row_style);
+        next.set_string(0, 0, "a", row_style);
+        next.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert!(
+            diff.iter().any(|(x, y, _)| *x == 3 && *y == 0),
+            "orphaned trailing half at x=3 must be repainted, got {diff:?}"
+        );
+    }
+
+    /// Variant of <https://github.com/ratatui/ratatui/issues/2933> on a default-background row
+    /// where only the new overwriting glyph has a background color: clearing the destroyed old
+    /// glyph fills its orphaned right half with the new glyph's background, so col 3 (`EMPTY`)
+    /// must still be force-emitted even though `next[3] == Cell::EMPTY`.
+    #[test]
+    fn styled_wide_glyph_overwriting_wide_glyph_forces_orphan_clear_on_default_bg() {
+        use crate::style::{Color, Style};
+
+        let rect = Rect::new(0, 0, 5, 1);
+        let mut prev = Buffer::empty(rect);
+        prev.set_string(0, 0, "ab重", Style::default());
+
+        let mut next = Buffer::empty(rect);
+        next.set_string(0, 0, "a", Style::default());
+        next.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert!(
+            diff.iter().any(|(x, y, _)| *x == 3 && *y == 0),
+            "orphaned blank at x=3 must be force-emitted to clear new glyph bg, got {diff:?}"
+        );
+    }
+
+    #[test]
+    fn vs16_and_forced_width_overwriting_wide_glyph_repaint_orphaned_half() {
+        use core::num::NonZeroU16;
+
+        use crate::style::{Color, Style};
+
+        let rect = Rect::new(0, 0, 6, 1);
+        let row_style = Style::new().bg(Color::Blue);
+        let mut prev = Buffer::empty(rect);
+        prev.set_style(rect, row_style);
+        prev.set_string(0, 0, "ab重", row_style);
+
+        // Uncertain-width VS16 cluster at cols 1-2 overwriting `重` at cols 2-3.
+        let mut next_vs16 = Buffer::empty(rect);
+        next_vs16.set_style(rect, row_style);
+        next_vs16.set_string(0, 0, "a❤️", row_style);
+        let diff_vs16: Vec<_> = BufferDiff::new(&prev, &next_vs16).collect();
+        assert!(
+            diff_vs16.iter().any(|(x, y, _)| *x == 3 && *y == 0),
+            "orphaned half at x=3 after VS16 overwrite must be repainted, got {diff_vs16:?}"
+        );
+
+        // ForcedWidth(2) at cols 1-2 overwriting `重` at cols 2-3.
+        let mut next_forced = Buffer::empty(rect);
+        next_forced.set_style(rect, row_style);
+        next_forced.set_string(0, 0, "a", row_style);
+        next_forced.content[1]
+            .set_symbol("XX")
+            .set_bg(Color::Red)
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(2).unwrap()));
+        let diff_forced: Vec<_> = BufferDiff::new(&prev, &next_forced).collect();
+        assert!(
+            diff_forced.iter().any(|(x, y, _)| *x == 3 && *y == 0),
+            "orphaned half at x=3 after ForcedWidth overwrite must be repainted, got {diff_forced:?}"
+        );
+    }
+
+    #[test]
+    fn wide_glyph_in_trailing_range_repaints_next_orphaned_wide_glyph() {
+        use crate::style::{Color, Style};
+
+        let rect = Rect::new(0, 0, 5, 1);
+        let row_style = Style::new().bg(Color::Blue);
+        let mut prev = Buffer::empty(rect);
+        prev.set_style(rect, row_style);
+        prev.set_string(0, 0, "你重", row_style);
+
+        let mut next = Buffer::empty(rect);
+        next.set_style(rect, row_style);
+        next.set_string(0, 0, "a", row_style);
+        next.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert!(
+            diff.iter().any(|(x, y, _)| *x == 3 && *y == 0),
+            "orphaned half at x=3 after TrailingState wide glyph must be repainted, got {diff:?}"
+        );
+    }
+
+    #[test]
+    fn wide_glyph_at_row_end_does_not_mark_next_row_covered() {
+        use crate::style::Style;
+
+        let rect = Rect::new(0, 0, 4, 2);
+        let mut prev = Buffer::empty(rect);
+        // Simulate a widget writing a wide glyph directly into the last cell of row 0.
+        prev.content[3].set_symbol("重");
+        prev.set_string(0, 1, "keep", Style::default());
+
+        let mut next = Buffer::empty(rect);
+        next.set_string(0, 0, "   a", Style::default());
+        next.set_string(0, 1, "keep", Style::default());
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert!(
+            !diff.iter().any(|(_, y, _)| *y == 1),
+            "row 1 must not be marked covered by row 0's trailing cell, got {diff:?}"
+        );
     }
 }
 
