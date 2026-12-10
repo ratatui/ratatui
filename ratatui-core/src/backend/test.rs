@@ -380,12 +380,8 @@ impl fmt::Display for CellStyle {
             f.write_str(separator)?;
             // Flag names like `CROSSED_OUT` are written as `CrossedOut`.
             for word in name.split('_') {
-                let mut chars = word.chars();
-                if let Some(first) = chars.next() {
-                    f.write_char(first)?;
-                    for c in chars {
-                        f.write_char(c.to_ascii_lowercase())?;
-                    }
+                for (i, c) in word.chars().enumerate() {
+                    f.write_char(if i == 0 { c } else { c.to_ascii_lowercase() })?;
                 }
             }
             separator = ",";
