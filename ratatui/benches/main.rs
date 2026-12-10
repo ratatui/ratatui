@@ -5,6 +5,7 @@ pub mod main {
     pub mod canvas;
     pub mod chart;
     pub mod constraints;
+    pub mod crossterm;
     pub mod from_string;
     pub mod gauge;
     pub mod line;
@@ -35,6 +36,7 @@ criterion::criterion_main!(
     table::benches,
     text::benches,
     constraints::benches,
+    crossterm::benches,
     gauge::benches,
     tabs::benches,
 );
