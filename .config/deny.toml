@@ -36,6 +36,8 @@ ignore = [
 
 [bans]
 multiple-versions = "allow"
+# Flag direct dependencies that std or core now covers at our rust-version.
+std-replacements = { scope = "workspace" }
 
 [sources]
 unknown-registry = "deny"
