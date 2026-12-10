@@ -9,6 +9,7 @@ use core::iter;
 use crate::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use crate::buffer::{Buffer, Cell, CellWidth};
 use crate::layout::{Position, Rect, Size};
+use crate::style::{Color, Modifier};
 
 /// A [`Backend`] implementation used for integration testing that renders to an memory buffer.
 ///
@@ -43,31 +44,49 @@ pub struct TestBackend {
 /// Returns a string representation of the given buffer for debugging purpose.
 ///
 /// This function is used to visualize the buffer content in a human-readable format.
-/// It iterates through the buffer content and appends each cell's symbol to the view string.
-/// If a cell is hidden by a multi-width symbol, it is added to the overwritten vector and
-/// displayed at the end of the line.
 fn buffer_view(buffer: &Buffer) -> String {
     let mut view = String::with_capacity(buffer.content.len() + buffer.area.height as usize * 3);
+    write_buffer(&mut view, buffer, false).unwrap();
+    view
+}
+
+/// Writes each line of the buffer as a quoted string, adding style tags if `styled` is set.
+///
+/// It iterates through the buffer content and writes each cell's symbol. If a cell is hidden by a
+/// multi-width symbol, it is added to the overwritten vector and displayed at the end of the line.
+/// See [`TestBackend::colored_display`] for the format of the style tags.
+fn write_buffer(out: &mut impl Write, buffer: &Buffer, styled: bool) -> fmt::Result {
     for cells in buffer.content.chunks(buffer.area.width as usize) {
         let mut overwritten = vec![];
         let mut skip: u16 = 0;
-        view.push('"');
+        let mut current = CellStyle::DEFAULT;
+        out.write_char('"')?;
         for (x, c) in cells.iter().enumerate() {
             let sym = c.symbol();
             if skip == 0 {
-                view.push_str(sym);
+                if styled {
+                    let style = CellStyle::from(c);
+                    if style != current {
+                        write!(out, "{style}")?;
+                        current = style;
+                    }
+                }
+                out.write_str(sym)?;
             } else {
                 overwritten.push((x, sym));
             }
             skip = core::cmp::max(skip, c.cell_width()).saturating_sub(1);
         }
-        view.push('"');
-        if !overwritten.is_empty() {
-            write!(&mut view, " Hidden by multi-width symbols: {overwritten:?}").unwrap();
+        if current != CellStyle::DEFAULT {
+            write!(out, "{}", CellStyle::DEFAULT)?;
         }
-        view.push('\n');
+        out.write_char('"')?;
+        if !overwritten.is_empty() {
+            write!(out, " Hidden by multi-width symbols: {overwritten:?}")?;
+        }
+        out.write_char('\n')?;
     }
-    view
+    Ok(())
 }
 
 impl TestBackend {
@@ -114,6 +133,38 @@ impl TestBackend {
     /// Returns a reference to the internal buffer of the `TestBackend`.
     pub const fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// Returns a [`ColoredDisplay`] that shows the buffer with the style of each cell.
+    ///
+    /// The output matches the [`Display`](fmt::Display) implementation of `TestBackend`, with style
+    /// tags added. This makes it possible to assert colors and modifiers in tests by comparing
+    /// strings.
+    ///
+    /// A tag such as `{Red,OnBlack,Bold}` is written wherever the style changes. It lists the
+    /// foreground color, the background color prefixed with `On`, and the modifiers. Each tag
+    /// describes the complete style of the cells that follow it, and `{/}` switches back to the
+    /// default style. Every line is closed with `{/}` if it ends with a style. The underline color
+    /// is not shown, and braces or quotes in the cell content are not escaped.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use ratatui_core::backend::TestBackend;
+    /// use ratatui_core::style::Stylize;
+    /// use ratatui_core::text::Line;
+    ///
+    /// let backend =
+    ///     TestBackend::with_lines([Line::from_iter(["Hello".red().bold(), " world".into()])]);
+    /// assert_eq!(
+    ///     backend.colored_display().to_string(),
+    ///     "\"{Red,Bold}Hello{/} world\"\n"
+    /// );
+    /// ```
+    pub const fn colored_display(&self) -> ColoredDisplay<'_> {
+        ColoredDisplay {
+            buffer: &self.buffer,
+        }
     }
 
     /// Returns whether the cursor is visible.
@@ -266,6 +317,80 @@ impl fmt::Display for TestBackend {
     /// on its internal buffer.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", buffer_view(&self.buffer))
+    }
+}
+
+/// Displays the buffer of a [`TestBackend`] together with the style of each cell.
+///
+/// This is created by [`TestBackend::colored_display`], which describes the format.
+#[derive(Debug, Clone, Copy)]
+pub struct ColoredDisplay<'a> {
+    buffer: &'a Buffer,
+}
+
+impl fmt::Display for ColoredDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_buffer(f, self.buffer, true)
+    }
+}
+
+/// The parts of a cell's style that [`ColoredDisplay`] shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CellStyle {
+    fg: Color,
+    bg: Color,
+    modifier: Modifier,
+}
+
+impl CellStyle {
+    const DEFAULT: Self = Self {
+        fg: Color::Reset,
+        bg: Color::Reset,
+        modifier: Modifier::empty(),
+    };
+}
+
+impl From<&Cell> for CellStyle {
+    fn from(cell: &Cell) -> Self {
+        Self {
+            fg: cell.fg,
+            bg: cell.bg,
+            modifier: cell.modifier,
+        }
+    }
+}
+
+impl fmt::Display for CellStyle {
+    /// Formats the style as a tag like `{Red,OnBlack,Bold}`, or `{/}` for the default style.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if *self == Self::DEFAULT {
+            return f.write_str("{/}");
+        }
+        let mut separator = "";
+        f.write_char('{')?;
+        if self.fg != Color::Reset {
+            write!(f, "{}", self.fg)?;
+            separator = ",";
+        }
+        if self.bg != Color::Reset {
+            write!(f, "{separator}On{}", self.bg)?;
+            separator = ",";
+        }
+        for (name, _) in self.modifier.iter_names() {
+            f.write_str(separator)?;
+            // Flag names like `CROSSED_OUT` are written as `CrossedOut`.
+            for word in name.split('_') {
+                let mut chars = word.chars();
+                if let Some(first) = chars.next() {
+                    f.write_char(first)?;
+                    for c in chars {
+                        f.write_char(c.to_ascii_lowercase())?;
+                    }
+                }
+            }
+            separator = ",";
+        }
+        f.write_char('}')
     }
 }
 
@@ -506,11 +631,14 @@ fn append_to_scrollback(scrollback: &mut Buffer, cells: impl IntoIterator<Item =
 #[cfg(test)]
 mod tests {
     use alloc::format;
+    use alloc::string::ToString;
 
     use itertools::Itertools as _;
     use rstest::rstest;
 
     use super::*;
+    use crate::style::{Style, Stylize};
+    use crate::text::Line;
 
     #[test]
     fn new() {
@@ -542,6 +670,52 @@ mod tests {
             buffer_view(&buffer),
             format!(
                 r#""{multi_byte_char}" Hidden by multi-width symbols: [(1, " ")]
+"#,
+            )
+        );
+    }
+
+    #[test]
+    fn colored_display_without_styles() {
+        let backend = TestBackend::with_lines(["aaaa"; 2]);
+        assert_eq!(backend.colored_display().to_string(), backend.to_string());
+    }
+
+    #[test]
+    fn colored_display_style_changes() {
+        let backend = TestBackend::with_lines([
+            Line::from_iter(["a".red(), "b".on_blue(), "c".into(), "d".green()]),
+            Line::from_iter(["e".green(), "fgh".into()]),
+        ]);
+        assert_eq!(
+            backend.colored_display().to_string(),
+            "\"{Red}a{OnBlue}b{/}c{Green}d{/}\"\n\"{Green}e{/}fgh\"\n"
+        );
+    }
+
+    #[rstest]
+    #[case::fg(Style::new().yellow(), "{Yellow}")]
+    #[case::bg(Style::new().on_black(), "{OnBlack}")]
+    #[case::rgb(Style::new().fg(Color::Rgb(255, 0, 16)), "{#FF0010}")]
+    #[case::indexed(Style::new().bg(Color::Indexed(42)), "{On42}")]
+    #[case::modifiers(Style::new().bold().crossed_out(), "{Bold,CrossedOut}")]
+    #[case::all(Style::new().red().on_white().italic(), "{Red,OnWhite,Italic}")]
+    fn colored_display_style_tag(#[case] style: Style, #[case] tag: &str) {
+        let backend = TestBackend::with_lines([Line::styled("x", style)]);
+        assert_eq!(
+            backend.colored_display().to_string(),
+            format!("\"{tag}x{{/}}\"\n")
+        );
+    }
+
+    #[test]
+    fn colored_display_with_overwrites() {
+        let multi_byte_char = "👨‍👩‍👧‍👦"; // renders 2 wide
+        let backend = TestBackend::with_lines([multi_byte_char.red()]);
+        assert_eq!(
+            backend.colored_display().to_string(),
+            format!(
+                r#""{{Red}}{multi_byte_char}{{/}}" Hidden by multi-width symbols: [(1, " ")]
 "#,
             )
         );
