@@ -12,7 +12,7 @@ use crossterm::event::{self, KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::palette::tailwind;
-use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{
     Block, Borders, List, ListHighlightSpacing, ListItem, ListState, Padding, Paragraph,
@@ -20,10 +20,8 @@ use ratatui::widgets::{
 };
 use ratatui::{DefaultTerminal, symbols};
 
-// Colors are resolved once at startup. On terminals that don't support 24-bit color
-// (e.g. Apple Terminal.app before build 465) the truecolor tailwind palette looks bad,
-// so we fall back to indexed colors. See issue #1972.
-static THEME: LazyLock<Theme> = LazyLock::new(Theme::new);
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -232,8 +230,8 @@ impl App {
             .title(Line::raw("TODO List").centered())
             .borders(Borders::TOP)
             .border_set(symbols::border::EMPTY)
-            .border_style(THEME.todo_header_style())
-            .bg(THEME.normal_row_bg);
+            .border_style((THEME.header_fg, THEME.header_bg))
+            .bg(THEME.row_bg);
 
         // Iterate through all elements in the `items` and stylize them.
         let items: Vec<ListItem> = self
@@ -250,7 +248,7 @@ impl App {
         // Create a List from all list items and highlight the currently selected one
         let list = List::new(items)
             .block(block)
-            .highlight_style(THEME.selected_style())
+            .highlight_style(Style::new().bg(THEME.selected_bg).bold())
             .highlight_symbol(">")
             .highlight_spacing(ListHighlightSpacing::Always);
 
@@ -275,8 +273,8 @@ impl App {
             .title(Line::raw("TODO Info").centered())
             .borders(Borders::TOP)
             .border_set(symbols::border::EMPTY)
-            .border_style(THEME.todo_header_style())
-            .bg(THEME.normal_row_bg)
+            .border_style((THEME.header_fg, THEME.header_bg))
+            .bg(THEME.row_bg)
             .padding(Padding::horizontal(1));
 
         // We can now render the item info
@@ -290,7 +288,7 @@ impl App {
 
 fn alternate_colors(i: usize) -> Color {
     if i.is_multiple_of(2) {
-        THEME.normal_row_bg
+        THEME.row_bg
     } else {
         THEME.alt_row_bg
     }
@@ -308,75 +306,48 @@ impl From<&TodoItem> for ListItem<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 struct Theme {
     header_fg: Color,
     header_bg: Color,
-    normal_row_bg: Color,
+    row_bg: Color,
     alt_row_bg: Color,
-    selected_row_bg: Color,
+    selected_bg: Color,
     text_fg: Color,
     completed_text_fg: Color,
 }
 
 impl Theme {
-    fn new() -> Self {
-        let term_program = std::env::var("TERM_PROGRAM").ok();
-        let term_program_version = std::env::var("TERM_PROGRAM_VERSION").ok();
-        let is_true_color =
-            Self::supports_true_color(term_program.as_deref(), term_program_version.as_deref());
-        Self::from_true_color(is_true_color)
-    }
-
-    // Builds the theme for a terminal that either does or does not support 24-bit color.
-    fn from_true_color(is_true_color: bool) -> Self {
-        use tailwind::{BLUE, GREEN, SLATE};
-
-        let color = |true_color, indexed_color| {
-            if is_true_color {
-                true_color
-            } else {
-                indexed_color
-            }
-        };
-
-        Self {
-            header_fg: color(SLATE.c100, Color::Indexed(255)),
-            header_bg: color(BLUE.c800, Color::Indexed(25)),
-            normal_row_bg: color(SLATE.c950, Color::Indexed(16)),
-            alt_row_bg: color(SLATE.c900, Color::Indexed(17)),
-            selected_row_bg: color(SLATE.c800, Color::Indexed(18)),
-            text_fg: color(SLATE.c200, Color::Indexed(252)),
-            completed_text_fg: color(GREEN.c500, Color::Indexed(41)),
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
         }
     }
 
-    const fn todo_header_style(self) -> Style {
-        Style::new().fg(self.header_fg).bg(self.header_bg)
-    }
+    /// RGB colors from the Tailwind palette.
+    const TRUE_COLOR: Self = Self {
+        header_fg: tailwind::SLATE.c100,
+        header_bg: tailwind::BLUE.c800,
+        row_bg: tailwind::SLATE.c950,
+        alt_row_bg: tailwind::SLATE.c900,
+        selected_bg: tailwind::SLATE.c800,
+        text_fg: tailwind::SLATE.c200,
+        completed_text_fg: tailwind::GREEN.c500,
+    };
 
-    const fn selected_style(self) -> Style {
-        Style::new()
-            .bg(self.selected_row_bg)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    // Checks whether truecolor (24-bit color) is supported by the current terminal.
-    //
-    // Terminals known *not* to support truecolor:
-    // - Apple Terminal.app: all versions before build 465
-    //
-    // Environment variables used:
-    // - `TERM_PROGRAM`: identifies the terminal application in use
-    // - `TERM_PROGRAM_VERSION`: build number of that terminal application
-    fn supports_true_color(term_program: Option<&str>, term_program_version: Option<&str>) -> bool {
-        if term_program != Some("Apple_Terminal") {
-            return true;
-        }
-        let build_number = term_program_version
-            .and_then(|version| version.split('.').next())
-            .and_then(|version| version.parse::<u32>().ok())
-            .unwrap_or(0);
-        build_number >= 465
-    }
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        header_fg: Color::Indexed(255),
+        header_bg: Color::Indexed(25),
+        row_bg: Color::Indexed(233),
+        alt_row_bg: Color::Indexed(235),
+        selected_bg: Color::Indexed(237),
+        text_fg: Color::Indexed(252),
+        completed_text_fg: Color::Indexed(41),
+    };
 }
