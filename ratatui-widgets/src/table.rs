@@ -1225,7 +1225,7 @@ mod tests {
 
     use ratatui_core::layout::Constraint::*;
     use ratatui_core::style::{Color, Modifier, Style, Stylize};
-    use ratatui_core::text::Line;
+    use ratatui_core::text::{Line, Overflow};
     use rstest::{fixture, rstest};
 
     use super::*;
@@ -2678,6 +2678,22 @@ mod tests {
             .footer(footer);
         let column_count = table.column_count();
         assert_eq!(column_count, expected);
+    }
+
+    #[test]
+    fn render_cell_overflow() {
+        let row = Row::new([
+            Cell::from(Line::from("Truncated cell").overflow(Overflow::Ellipsis)),
+            Cell::from(
+                Text::from("Truncated cell")
+                    .right_aligned()
+                    .overflow(Overflow::Ellipsis),
+            ),
+        ]);
+        let table = Table::new([row], [Constraint::Length(6); 2]);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 13, 1));
+        Widget::render(table, buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(["Trunc… … cell"]));
     }
 
     #[test]

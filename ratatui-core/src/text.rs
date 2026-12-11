@@ -147,6 +147,9 @@ pub use line::{Line, ToLine};
 mod masked;
 pub use masked::Masked;
 
+mod overflow;
+pub use overflow::Overflow;
+
 mod span;
 pub use span::{Span, ToSpan};
 
