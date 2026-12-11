@@ -1275,6 +1275,9 @@ mod tests {
             .data(BarGroup::default().bars(&[Bar::with_label("wide", 3)]))
             .render(area, &mut buffer);
 
+        assert_eq!(buffer[(5, 3)].symbol(), "w");
+        assert_eq!(buffer[(6, 3)].symbol(), "i");
+
         for y in buffer_area.top()..buffer_area.bottom() {
             for x in buffer_area.left()..buffer_area.right() {
                 if !area.contains((x, y).into()) {
