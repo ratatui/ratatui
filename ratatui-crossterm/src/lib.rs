@@ -264,13 +264,14 @@ where
                 modifier = cell.modifier;
             }
             if cell.fg != fg || cell.bg != bg {
-                queue!(
-                    self.writer,
-                    SetColors(CrosstermColors::new(
-                        cell.fg.into_crossterm(),
-                        cell.bg.into_crossterm(),
-                    ))
-                )?;
+                // Send only the color that changed, as `None` leaves the other as it is. Text often
+                // changes foreground on an unchanged background (e.g. syntax highlighting), where
+                // resending both makes drawing slower and the output about 50% larger.
+                let colors = CrosstermColors {
+                    foreground: (cell.fg != fg).then(|| cell.fg.into_crossterm()),
+                    background: (cell.bg != bg).then(|| cell.bg.into_crossterm()),
+                };
+                queue!(self.writer, SetColors(colors))?;
                 fg = cell.fg;
                 bg = cell.bg;
             }
@@ -977,6 +978,30 @@ mod tests {
         let next = Cell::new("a");
         let output = draw_to_string(&[(0, 0, &wide), (2, 0, &next)]);
         assert!(!output.contains(&MoveTo(2, 0).to_string()));
+    }
+
+    #[rstest]
+    #[case::neither(Color::Red, Color::Blue, "")]
+    #[case::foreground(Color::Green, Color::Blue, "\x1b[38;5;2m")]
+    #[case::background(Color::Red, Color::Yellow, "\x1b[48;5;3m")]
+    #[case::both(Color::Green, Color::Yellow, "\x1b[38;5;2;48;5;3m")]
+    #[case::foreground_reset(Color::Reset, Color::Blue, "\x1b[39m")]
+    #[case::background_reset(Color::Red, Color::Reset, "\x1b[49m")]
+    fn draw_sends_only_changed_colors(
+        #[case] fg: Color,
+        #[case] bg: Color,
+        #[case] expected: &str,
+    ) {
+        let mut a = Cell::new("a");
+        a.set_fg(Color::Red).set_bg(Color::Blue);
+        let mut b = Cell::new("b");
+        b.set_fg(fg).set_bg(bg);
+
+        let output = draw_to_string(&[(0, 0, &a), (1, 0, &b)]);
+
+        let (_, after_a) = output.split_once('a').unwrap();
+        let (between, _) = after_a.split_once('b').unwrap();
+        assert_eq!(between, expected);
     }
 
     #[test]
