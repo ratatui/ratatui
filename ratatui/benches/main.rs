@@ -14,6 +14,7 @@ pub mod main {
     pub mod sparkline;
     pub mod stored_text;
     pub mod table;
+    pub mod tabs;
     pub mod text;
 }
 pub use main::*;
@@ -35,4 +36,5 @@ criterion::criterion_main!(
     text::benches,
     constraints::benches,
     gauge::benches,
+    tabs::benches,
 );

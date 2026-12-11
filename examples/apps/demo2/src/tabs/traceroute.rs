@@ -104,7 +104,7 @@ pub fn render_ping(progress: usize, area: Rect, buf: &mut Buffer) {
 
 fn render_map(selected_row: usize, area: Rect, buf: &mut Buffer) {
     let theme = THEME.traceroute.map;
-    let path: Option<(&Hop, &Hop)> = HOPS.iter().tuple_windows().nth(selected_row);
+    let path: Option<[&Hop; 2]> = HOPS.iter().array_windows().nth(selected_row);
     let map = Map {
         resolution: MapResolution::High,
         color: theme.color,
@@ -123,21 +123,21 @@ fn render_map(selected_row: usize, area: Rect, buf: &mut Buffer) {
         .y_bounds([-46.0, -11.0])
         .paint(|context| {
             context.draw(&map);
-            if let Some(path) = path {
+            if let Some([source, destination]) = path {
                 context.draw(&canvas::Line::new(
-                    path.0.location.0,
-                    path.0.location.1,
-                    path.1.location.0,
-                    path.1.location.1,
+                    source.location.0,
+                    source.location.1,
+                    destination.location.0,
+                    destination.location.1,
                     theme.path,
                 ));
                 context.draw(&Points {
                     color: theme.source,
-                    coords: &[path.0.location], // sydney
+                    coords: &[source.location], // sydney
                 });
                 context.draw(&Points {
                     color: theme.destination,
-                    coords: &[path.1.location], // perth
+                    coords: &[destination.location], // perth
                 });
             }
         })

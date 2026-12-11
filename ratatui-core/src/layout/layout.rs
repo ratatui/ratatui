@@ -904,9 +904,11 @@ impl Layout {
 
         let flex = self.flex;
 
+        // The solver works in `i16`, while `Spacing` stores magnitudes as `u16`. Saturate
+        // instead of wrapping, which would flip the sign for values above `i16::MAX`.
         let spacing = match self.spacing {
-            Spacing::Space(x) => x as i16,
-            Spacing::Overlap(x) => -(x as i16),
+            Spacing::Space(x) => i16::try_from(x).unwrap_or(i16::MAX),
+            Spacing::Overlap(x) => -i16::try_from(x).unwrap_or(i16::MAX),
         };
 
         let constraints = &self.constraints;
@@ -927,7 +929,7 @@ impl Layout {
         configure_fill_constraints(&mut solver, &segments, constraints, flex)?;
 
         if !flex.is_legacy() {
-            for (left, right) in segments.iter().tuple_windows() {
+            for [left, right] in segments.iter().array_windows() {
                 solver.add_constraint(left.has_size(right, ALL_SEGMENT_GROW))?;
             }
         }
@@ -3022,5 +3024,43 @@ mod tests {
                 .collect::<Vec<(u16, u16)>>();
             assert_eq!(result, expected);
         }
+    }
+
+    #[test]
+    fn spacing_preserves_sign_above_i16_max() {
+        // `Spacing` stores magnitudes as `u16`, but the solver works in `i16`. Values above
+        // `i16::MAX` must saturate rather than wrap to the opposite sign.
+        let area = Rect::new(0, 0, 100, 1);
+        let constraints = [Constraint::Length(10), Constraint::Length(10)];
+
+        let segments = Layout::horizontal(constraints)
+            .flex(Flex::Start)
+            .spacing(Spacing::Overlap(u16::MAX))
+            .split(area);
+        assert!(
+            segments[1].x <= segments[0].x,
+            "overlap must not become a gap: {segments:?}"
+        );
+
+        let segments = Layout::horizontal(constraints)
+            .flex(Flex::Start)
+            .spacing(Spacing::Space(u16::MAX))
+            .split(area);
+        assert!(
+            segments[1].x >= segments[0].right(),
+            "space must not become an overlap: {segments:?}"
+        );
+    }
+
+    #[test]
+    fn spacing_overlap_from_i16_min_does_not_panic() {
+        // `i16::MIN` converts to `Spacing::Overlap(32768)`, whose negation is not representable
+        // as a positive `i16`.
+        let area = Rect::new(0, 0, 100, 1);
+        let segments = Layout::horizontal([Constraint::Length(10); 2])
+            .spacing(i16::MIN)
+            .split(area);
+        assert_eq!(segments[0].x, 0);
+        assert!(segments[1].x <= segments[0].x);
     }
 }
