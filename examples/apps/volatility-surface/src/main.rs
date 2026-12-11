@@ -13,8 +13,7 @@ use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyModifiers};
 use display::{Surface3D, VolatilitySurface};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::palette::tailwind::SLATE;
-use ratatui::style::{Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
@@ -148,9 +147,11 @@ impl App {
             self.fps_counter.fps()
         );
 
-        let header = Paragraph::new(title)
-            .centered()
-            .style(Style::default().bg(SLATE.c100).fg(SLATE.c800));
+        let header = Paragraph::new(title).centered().style(
+            Style::default()
+                .bg(Color::Indexed(255))
+                .fg(Color::Indexed(237)),
+        );
 
         frame.render_widget(header, area);
     }
@@ -180,9 +181,11 @@ impl App {
             " Quit".into(),
         ]);
 
-        let footer = Paragraph::new(controls)
-            .centered()
-            .style(Style::default().fg(SLATE.c400).bg(SLATE.c950));
+        let footer = Paragraph::new(controls).centered().style(
+            Style::default()
+                .fg(Color::Indexed(247))
+                .bg(Color::Indexed(233)),
+        );
 
         frame.render_widget(footer, area);
     }

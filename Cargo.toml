@@ -30,6 +30,7 @@ rust-version = "1.88.0"
 
 [workspace.dependencies]
 anstyle = "1.0.3"
+anstyle-lossy = "1.1"
 bitflags = "2.11"
 chrono = { version = "0.4.41", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
@@ -129,3 +130,8 @@ use_self = "warn"
 [profile.bench]
 codegen-units = 1
 lto = true
+
+# The demo2 example searches for the nearest indexed colors each frame, which is slow without
+# optimizations.
+[profile.dev.package.anstyle-lossy]
+opt-level = 3
