@@ -31,7 +31,8 @@ fn main() -> Result<()> {
     ratatui::run(|terminal| App::new().run(terminal))
 }
 
-static THEME: LazyLock<Theme> = LazyLock::new(Theme::new);
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
 
 const EXAMPLE_DATA: &[(&str, &[Constraint])] = &[
     (
@@ -563,55 +564,51 @@ struct Theme {
 }
 
 impl Theme {
-    pub fn new() -> Self {
-        use tailwind::{BLUE, INDIGO, ORANGE, SKY, SLATE};
-
-        let is_true_color = Self::is_true_color_supported();
-        let color = |true_color, ansi_color| {
-            if is_true_color {
-                true_color
-            } else {
-                ansi_color
-            }
-        };
-
-        Self {
-            min_bg: color(BLUE.c900, Color::Indexed(24)),
-            max_bg: color(BLUE.c800, Color::Indexed(25)),
-            length_bg: color(SLATE.c700, Color::Indexed(67)),
-            percentage_bg: color(SLATE.c800, Color::Indexed(18)),
-            ratio_bg: color(SLATE.c900, Color::Indexed(17)),
-            fill_bg: color(SLATE.c950, Color::Indexed(16)),
-            legacy_tab: color(ORANGE.c400, Color::Indexed(173)),
-            start_tab: color(SKY.c400, Color::Indexed(74)),
-            center_tab: color(SKY.c300, Color::Indexed(116)),
-            end_tab: color(SKY.c200, Color::Indexed(152)),
-            space_evenly_tab: color(INDIGO.c400, Color::Indexed(104)),
-            space_between_tab: color(INDIGO.c300, Color::Indexed(146)),
-            space_around_tab: color(INDIGO.c500, Color::Indexed(68)),
-            description_fg: color(SLATE.c400, Color::Indexed(109)),
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
         }
     }
 
-    // Checks whether truecolor (24-bit color) is supported in the current terminal.
-    //
-    // Terminals known *not* to support truecolor:
-    // - Apple Terminal.app: all versions before 2.15 (build 465)
-    //
-    // Environment variables used:
-    // - "TERM_PROGRAM": identifies the terminal application in use
-    // - "TERM_PROGRAM_VERSION": version number of that terminal application
-    fn is_true_color_supported() -> bool {
-        let term = std::env::var("TERM_PROGRAM").unwrap_or_default();
-        if term == "Apple_Terminal" {
-            let term_v = std::env::var("TERM_PROGRAM_VERSION")
-                .unwrap_or_default()
-                .parse()
-                .unwrap_or(0);
-            if term_v < 465 {
-                return false;
-            }
-        }
-        true
-    }
+    /// RGB colors from the Tailwind palette.
+    const TRUE_COLOR: Self = Self {
+        min_bg: tailwind::BLUE.c900,
+        max_bg: tailwind::BLUE.c800,
+        length_bg: tailwind::SLATE.c700,
+        percentage_bg: tailwind::SLATE.c800,
+        ratio_bg: tailwind::SLATE.c900,
+        fill_bg: tailwind::SLATE.c950,
+        legacy_tab: tailwind::ORANGE.c400,
+        start_tab: tailwind::SKY.c400,
+        center_tab: tailwind::SKY.c300,
+        end_tab: tailwind::SKY.c200,
+        space_evenly_tab: tailwind::INDIGO.c400,
+        space_between_tab: tailwind::INDIGO.c300,
+        space_around_tab: tailwind::INDIGO.c500,
+        description_fg: tailwind::SLATE.c400,
+    };
+
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        min_bg: Color::Indexed(24),
+        max_bg: Color::Indexed(25),
+        length_bg: Color::Indexed(239),
+        percentage_bg: Color::Indexed(237),
+        ratio_bg: Color::Indexed(235),
+        fill_bg: Color::Indexed(233),
+        legacy_tab: Color::Indexed(173),
+        start_tab: Color::Indexed(74),
+        center_tab: Color::Indexed(116),
+        end_tab: Color::Indexed(152),
+        space_evenly_tab: Color::Indexed(104),
+        space_between_tab: Color::Indexed(146),
+        space_around_tab: Color::Indexed(68),
+        description_fg: Color::Indexed(109),
+    };
 }

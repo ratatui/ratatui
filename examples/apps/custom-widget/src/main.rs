@@ -6,7 +6,7 @@
 /// release.
 ///
 /// [`latest`]: https://github.com/ratatui/ratatui/tree/latest
-use std::{io::stdout, ops::ControlFlow, time::Duration};
+use std::{io::stdout, ops::ControlFlow, sync::LazyLock, time::Duration};
 
 use color_eyre::Result;
 use crossterm::event::{
@@ -56,33 +56,79 @@ struct Theme {
     shadow: Color,
 }
 
-const BLUE: Theme = Theme {
-    text: Color::Rgb(16, 24, 48),
-    background: Color::Rgb(48, 72, 144),
-    highlight: Color::Rgb(64, 96, 192),
-    shadow: Color::Rgb(32, 48, 96),
-};
+/// The themes to use, chosen once based on what the terminal supports.
+static THEMES: LazyLock<Themes> = LazyLock::new(Themes::detect);
 
-const RED: Theme = Theme {
-    text: Color::Rgb(48, 16, 16),
-    background: Color::Rgb(144, 48, 48),
-    highlight: Color::Rgb(192, 64, 64),
-    shadow: Color::Rgb(96, 32, 32),
-};
+struct Themes {
+    red: Theme,
+    green: Theme,
+    blue: Theme,
+}
 
-const GREEN: Theme = Theme {
-    text: Color::Rgb(16, 48, 16),
-    background: Color::Rgb(48, 144, 48),
-    highlight: Color::Rgb(64, 192, 64),
-    shadow: Color::Rgb(32, 96, 32),
-};
+impl Themes {
+    /// Returns the themes for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
+        }
+    }
+
+    /// RGB colors.
+    const TRUE_COLOR: Self = Self {
+        red: Theme {
+            text: Color::Rgb(48, 16, 16),
+            background: Color::Rgb(144, 48, 48),
+            highlight: Color::Rgb(192, 64, 64),
+            shadow: Color::Rgb(96, 32, 32),
+        },
+        green: Theme {
+            text: Color::Rgb(16, 48, 16),
+            background: Color::Rgb(48, 144, 48),
+            highlight: Color::Rgb(64, 192, 64),
+            shadow: Color::Rgb(32, 96, 32),
+        },
+        blue: Theme {
+            text: Color::Rgb(16, 24, 48),
+            background: Color::Rgb(48, 72, 144),
+            highlight: Color::Rgb(64, 96, 192),
+            shadow: Color::Rgb(32, 48, 96),
+        },
+    };
+
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        red: Theme {
+            text: Color::Indexed(16),
+            background: Color::Indexed(124),
+            highlight: Color::Indexed(167),
+            shadow: Color::Indexed(52),
+        },
+        green: Theme {
+            text: Color::Indexed(16),
+            background: Color::Indexed(28),
+            highlight: Color::Indexed(71),
+            shadow: Color::Indexed(22),
+        },
+        blue: Theme {
+            text: Color::Indexed(16),
+            background: Color::Indexed(25),
+            highlight: Color::Indexed(32),
+            shadow: Color::Indexed(18),
+        },
+    };
+}
 
 /// A button with a label that can be themed.
 impl<'a> Button<'a> {
     pub fn new<T: Into<Line<'a>>>(label: T) -> Self {
         Button {
             label: label.into(),
-            theme: BLUE,
+            theme: THEMES.blue,
             state: State::Normal,
         }
     }
@@ -187,9 +233,15 @@ fn render_buttons(frame: &mut Frame<'_>, area: Rect, states: [State; 3]) {
     let layout = Layout::horizontal([Constraint::Length(15); 3]).flex(Flex::Start);
     let [red, green, blue] = area.layout(&layout);
 
-    frame.render_widget(Button::new("Red").theme(RED).state(states[0]), red);
-    frame.render_widget(Button::new("Green").theme(GREEN).state(states[1]), green);
-    frame.render_widget(Button::new("Blue").theme(BLUE).state(states[2]), blue);
+    frame.render_widget(Button::new("Red").theme(THEMES.red).state(states[0]), red);
+    frame.render_widget(
+        Button::new("Green").theme(THEMES.green).state(states[1]),
+        green,
+    );
+    frame.render_widget(
+        Button::new("Blue").theme(THEMES.blue).state(states[2]),
+        blue,
+    );
 }
 
 fn handle_key_event(

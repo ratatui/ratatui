@@ -5,6 +5,8 @@
 /// release.
 ///
 /// [`latest`]: https://github.com/ratatui/ratatui/tree/latest
+use std::sync::LazyLock;
+
 use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyModifiers};
 use itertools::Itertools;
@@ -19,12 +21,9 @@ use ratatui::{DefaultTerminal, Frame};
 use style::palette::tailwind;
 use unicode_width::UnicodeWidthStr;
 
-const PALETTES: [tailwind::Palette; 4] = [
-    tailwind::BLUE,
-    tailwind::EMERALD,
-    tailwind::INDIGO,
-    tailwind::RED,
-];
+/// The palettes to cycle through, chosen once based on what the terminal supports.
+static PALETTES: LazyLock<[TableColors; 4]> = LazyLock::new(TableColors::detect);
+
 const INFO_TEXT: [&str; 2] = [
     "(Esc) quit | (↑) move up | (↓) move down | (←) move left | (→) move right",
     "(Shift + →) next color | (Shift + ←) previous color",
@@ -50,7 +49,30 @@ struct TableColors {
 }
 
 impl TableColors {
-    const fn new(color: &tailwind::Palette) -> Self {
+    /// Returns the palettes for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> [Self; 4] {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            [
+                Self::true_color(&tailwind::BLUE),
+                Self::true_color(&tailwind::EMERALD),
+                Self::true_color(&tailwind::INDIGO),
+                Self::true_color(&tailwind::RED),
+            ]
+        } else {
+            [
+                Self::indexed(24, 75, 27),
+                Self::indexed(22, 78, 35),
+                Self::indexed(18, 105, 62),
+                Self::indexed(88, 203, 160),
+            ]
+        }
+    }
+
+    /// RGB colors from the Tailwind palette.
+    const fn true_color(color: &tailwind::Palette) -> Self {
         Self {
             buffer_bg: tailwind::SLATE.c950,
             header_bg: color.c900,
@@ -62,6 +84,22 @@ impl TableColors {
             normal_row_color: tailwind::SLATE.c950,
             alt_row_color: tailwind::SLATE.c900,
             footer_border_color: color.c400,
+        }
+    }
+
+    /// Similar colors from the 256-color palette.
+    const fn indexed(dark: u8, light: u8, medium: u8) -> Self {
+        Self {
+            buffer_bg: Color::Indexed(233),
+            header_bg: Color::Indexed(dark),
+            header_fg: Color::Indexed(252),
+            row_fg: Color::Indexed(252),
+            selected_row_style_fg: Color::Indexed(light),
+            selected_column_style_fg: Color::Indexed(light),
+            selected_cell_style_fg: Color::Indexed(medium),
+            normal_row_color: Color::Indexed(233),
+            alt_row_color: Color::Indexed(235),
+            footer_border_color: Color::Indexed(light),
         }
     }
 }
@@ -95,7 +133,7 @@ struct App {
     items: Vec<Data>,
     longest_item_lens: (u16, u16, u16), // order is (name, address, email)
     scroll_state: ScrollbarState,
-    colors: TableColors,
+    colors: &'static TableColors,
     color_index: usize,
 }
 
@@ -106,7 +144,7 @@ impl App {
             state: TableState::default().with_selected(0),
             longest_item_lens: constraint_len_calculator(&data_vec),
             scroll_state: ScrollbarState::new((data_vec.len() - 1) * ITEM_HEIGHT),
-            colors: TableColors::new(&PALETTES[0]),
+            colors: &PALETTES[0],
             color_index: 0,
             items: data_vec,
         }
@@ -150,17 +188,17 @@ impl App {
         self.state.select_previous_column();
     }
 
-    pub const fn next_color(&mut self) {
+    pub fn next_color(&mut self) {
         self.color_index = (self.color_index + 1) % PALETTES.len();
     }
 
-    pub const fn previous_color(&mut self) {
+    pub fn previous_color(&mut self) {
         let count = PALETTES.len();
         self.color_index = (self.color_index + count - 1) % count;
     }
 
-    pub const fn set_colors(&mut self) {
-        self.colors = TableColors::new(&PALETTES[self.color_index]);
+    pub fn set_colors(&mut self) {
+        self.colors = &PALETTES[self.color_index];
     }
 
     fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {

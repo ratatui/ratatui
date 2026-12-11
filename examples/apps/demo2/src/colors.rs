@@ -1,8 +1,16 @@
+use std::sync::LazyLock;
+
 use palette::{IntoColor, Okhsv, Srgb};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::widgets::Widget;
+
+/// Whether the terminal is known to support RGB colors.
+static TRUE_COLOR: LazyLock<bool> = LazyLock::new(|| {
+    let terminal = detect_terminal::detect();
+    terminal.color.support.is_true_color()
+});
 
 /// A widget that renders a color swatch of RGB colors.
 ///
@@ -35,4 +43,26 @@ pub fn color_from_oklab(hue: f32, saturation: f32, value: f32) -> Color {
     let color: Srgb = Okhsv::new(hue, saturation, value).into_color();
     let color = color.into_format();
     Color::Rgb(color.red, color.green, color.blue)
+}
+
+/// Replaces RGB colors with the nearest indexed colors, unless the terminal is known to support RGB
+/// colors.
+///
+/// This runs on the finished frame, as the destroy effect blends the RGB colors in the buffer.
+pub fn adapt_colors(buf: &mut Buffer) {
+    if *TRUE_COLOR {
+        return;
+    }
+    for cell in &mut buf.content {
+        cell.fg = to_indexed(cell.fg);
+        cell.bg = to_indexed(cell.bg);
+    }
+}
+
+fn to_indexed(color: Color) -> Color {
+    let Color::Rgb(red, green, blue) = color else {
+        return color;
+    };
+    let nearest = anstyle_lossy::rgb_to_xterm((red, green, blue).into());
+    Color::Indexed(nearest.index())
 }
