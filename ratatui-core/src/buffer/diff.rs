@@ -854,11 +854,14 @@ mod tests {
         assert_eq!(diff[0].2.symbol(), "a");
     }
 
-    #[test]
-    fn wide_glyph_overwriting_old_wide_glyph_repaints_overhang() {
+    #[rstest]
+    #[case::cjk("辑")]
+    #[case::cjk_alternative("好")]
+    fn wide_glyph_overwriting_old_wide_glyph_repaints_overhang(#[case] replacement: &str) {
         use crate::style::Style;
 
-        // Blue row: prev = "ab重 " (重 at cols 2..4), next = "a" + "辑"(Red at 1..3) + " "(Blue).
+        // prev has a blue "重" at cols 2-3; next draws a red wide glyph at cols 1-2.
+        // Overwriting the left half of "重" blanks col 3, which must be restored to blue.
         let rect = Rect::new(0, 0, 5, 1);
         let row_style = Style::new().bg(Color::Blue);
         let mut prev = Buffer::empty(rect);
@@ -868,34 +871,52 @@ mod tests {
         let mut next = Buffer::empty(rect);
         next.set_style(rect, row_style);
         next.set_string(0, 0, "a", row_style);
-        next.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+        next.set_string(1, 0, replacement, Style::new().bg(Color::Red));
 
         let cols: Vec<_> = BufferDiff::new(&prev, &next).map(|(x, _, _)| x).collect();
         assert_eq!(cols, [1, 3]);
+    }
 
-        // Default row background with a red wide glyph: column 3 is empty in both buffers, yet
-        // printing '辑'(Red) blanks column 3 with Red and must be cleared back to Reset.
+    /// A colored wide glyph can leave its background on the blank cell past an overwritten glyph.
+    #[rstest]
+    #[case::cjk("辑")]
+    #[case::cjk_alternative("好")]
+    fn styled_wide_glyph_repaints_blank_overhang(#[case] replacement: &str) {
+        use crate::style::Style;
+
+        // Col 3 is empty in both buffers, but the red glyph paints over it when the terminal
+        // erases the old wide glyph. The diff must repaint it to reset the background.
+        let rect = Rect::new(0, 0, 5, 1);
         let mut prev_default = Buffer::empty(rect);
         prev_default.set_string(0, 0, "ab重", Style::default());
 
         let mut next_default = Buffer::empty(rect);
         next_default.set_string(0, 0, "a", Style::default());
-        next_default.set_string(1, 0, "辑", Style::new().bg(Color::Red));
+        next_default.set_string(1, 0, replacement, Style::new().bg(Color::Red));
 
         let cols_default: Vec<_> = BufferDiff::new(&prev_default, &next_default)
             .map(|(x, _, _)| x)
             .collect();
         assert_eq!(cols_default, [1, 3]);
+    }
 
-        // Same overhang triggered inside the TrailingState path when replacing a styled wide char
-        // with a narrow char followed by a wide char that overwrites the next wide char's left.
+    /// Repainting a styled wide glyph can emit another wide glyph from the trailing-cell path.
+    #[rstest]
+    #[case::cjk("好")]
+    #[case::cjk_alternative("辑")]
+    fn trailing_cell_wide_glyph_repaints_overhang(#[case] replacement: &str) {
+        use crate::style::Style;
+
+        // Replacing the blue glyph at col 0 emits the new wide glyph at col 1 afterward. That
+        // glyph overwrites the left half of the next old wide glyph, so col 3 must be repainted.
+        let rect = Rect::new(0, 0, 5, 1);
         let mut prev_trailing = Buffer::empty(rect);
         prev_trailing.set_string(0, 0, "你重", Style::default());
         prev_trailing.content[0].set_bg(Color::Blue);
 
         let mut next_trailing = Buffer::empty(rect);
         next_trailing.set_string(0, 0, "a", Style::default());
-        next_trailing.set_string(1, 0, "好", Style::new().bg(Color::Red));
+        next_trailing.set_string(1, 0, replacement, Style::new().bg(Color::Red));
 
         let cols_trailing: Vec<_> = BufferDiff::new(&prev_trailing, &next_trailing)
             .map(|(x, _, _)| x)
