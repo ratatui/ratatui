@@ -171,6 +171,17 @@ where
                 if is_whitespace && self.pending_whitespace.is_empty() {
                     continue;
                 }
+
+                // The pending word no longer fits next to the current symbol, so it has to end
+                // the line here. Keeping it pending would append the symbol to it and emit both
+                // on the next line, which can be wider than the line limit.
+                if word_width > 0
+                    && width_overflow(self.max_line_width, &[word_width, symbol_width])
+                {
+                    self.wrapped_lines
+                        .push_back(mem::take(&mut self.pending_word));
+                    word_width = 0;
+                }
             }
 
             // append symbol to a pending buffer
@@ -797,5 +808,15 @@ mod tests {
         let line = "foo\u{200b}bar";
         let (word_wrapper, _, _) = run_composer(Composer::WordWrapper { trim: true }, line, width);
         assert_eq!(word_wrapper, ["foo", "bar"]);
+    }
+
+    /// Regression: after a line was flushed, the pending word could be joined with the next
+    /// wide symbol and emitted on a line wider than the limit.
+    #[test]
+    fn line_composer_wide_word_after_flush_does_not_overflow() {
+        let (word_wrapper, widths, _) =
+            run_composer(Composer::WordWrapper { trim: true }, "  a界界", 3);
+        assert_eq!(word_wrapper, ["a", "界", "界"]);
+        assert_eq!(widths, [1, 2, 2]);
     }
 }
