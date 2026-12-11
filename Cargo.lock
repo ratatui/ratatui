@@ -568,6 +568,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "itertools 0.15.0",
  "ratatui",
  "strum",
@@ -791,6 +792,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "ratatui",
 ]
 
@@ -2053,6 +2055,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "line_drawing",
  "rand 0.10.4",
  "ratatui",
@@ -3003,6 +3006,7 @@ name = "release-header"
 version = "0.0.0"
 dependencies = [
  "color-eyre",
+ "detect-terminal",
  "ratatui",
 ]
 
@@ -3659,6 +3663,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "fakeit",
  "itertools 0.15.0",
  "ratatui",
@@ -4487,6 +4492,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "rand 0.10.4",
  "ratatui",
 ]
