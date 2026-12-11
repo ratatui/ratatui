@@ -86,6 +86,32 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
 
         (x as u16, y as u16)
     }
+
+    /// Returns `true` if a wide glyph's trailing columns must be refreshed before repainting it.
+    fn wide_glyph_trailing_needs_refresh(
+        &self,
+        index: usize,
+        cell_width: usize,
+        len: usize,
+        current: &Cell,
+        previous: &Cell,
+    ) -> bool {
+        if has_visible_blank_style(previous) && blank_style_changed(current, previous) {
+            return true;
+        }
+        let trailing_end = (index + cell_width).min(len);
+        ((index + 1)..trailing_end).any(|j| {
+            let prev_trailing = if j < self.covered {
+                &Cell::EMPTY
+            } else {
+                &self.prev[j]
+            };
+            let next_trailing = &self.next[j];
+            has_visible_blank_style(next_trailing)
+                || (has_visible_blank_style(prev_trailing)
+                    && blank_style_changed(next_trailing, prev_trailing))
+        })
+    }
 }
 
 impl<'next> Iterator for BufferDiff<'_, 'next> {
@@ -160,15 +186,15 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                     }
 
                     let previous_width = previous.cell_width() as usize;
-                    let previous_style_is_visible_on_blank = previous.bg != Color::Reset
-                        || previous.modifier.intersects(VISIBLE_ON_BLANK);
+                    let previous_style_is_visible_on_blank = has_visible_blank_style(previous);
 
-                    // Clear stale styles from an unchanged wide glyph's trailing cells before
-                    // repainting it.
+                    // Refresh trailing cells before repainting a wide glyph when its blank-visible
+                    // style changed or either buffer's trailing columns carry a blank-visible
+                    // style that must be seeded or cleared.
                     if cell_width > 1
-                        && current.symbol() == previous.symbol()
-                        && current.style() != previous.style()
-                        && previous_style_is_visible_on_blank
+                        && self.wide_glyph_trailing_needs_refresh(
+                            i, cell_width, len, current, previous,
+                        )
                     {
                         self.trailing = Some(TrailingState {
                             next_index: i + 1,
@@ -219,6 +245,33 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
         }
 
         None
+    }
+}
+
+/// Returns `true` if a cell's style is visually apparent on a blank (space) cell.
+const fn has_visible_blank_style(cell: &Cell) -> bool {
+    !matches!(cell.bg, Color::Reset) || cell.modifier.intersects(VISIBLE_ON_BLANK)
+}
+
+/// Returns `true` if `current` and `previous` look different when rendered on a blank (space) cell.
+fn blank_style_changed(current: &Cell, previous: &Cell) -> bool {
+    let current_visible_modifiers = current.modifier.intersection(VISIBLE_ON_BLANK);
+    let previous_visible_modifiers = previous.modifier.intersection(VISIBLE_ON_BLANK);
+    let fg_visible =
+        !current_visible_modifiers.is_empty() || !previous_visible_modifiers.is_empty();
+
+    let base_changed = current.bg != previous.bg
+        || current_visible_modifiers != previous_visible_modifiers
+        || (fg_visible && current.fg != previous.fg);
+    #[cfg(feature = "underline-color")]
+    {
+        let underline_visible = current.modifier.intersects(Modifier::ALL_UNDERLINES)
+            || previous.modifier.intersects(Modifier::ALL_UNDERLINES);
+        base_changed || (underline_visible && current.underline_color != previous.underline_color)
+    }
+    #[cfg(not(feature = "underline-color"))]
+    {
+        base_changed
     }
 }
 
@@ -410,6 +463,194 @@ mod tests {
 
         assert_eq!(diff.len(), 1);
         assert_eq!((diff[0].0, diff[0].1, diff[0].2.symbol()), (0, 0, "한"));
+    }
+
+    #[test]
+    fn replacing_styled_wide_glyph_with_different_wide_glyph_clears_trailing_cell() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 3, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "한", Style::new().bg(Color::Blue));
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "中", Style::default());
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Reset), (0, 0, "中", Color::Reset)]
+        );
+    }
+
+    #[test]
+    fn highlighting_wide_glyph_row_seeds_trailing_cell_before_repaint() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 4, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "说明", Style::default());
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "说明", Style::default());
+        next.set_style(area, Style::new().bg(Color::Blue));
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                .collect::<Vec<_>>(),
+            [
+                (1, 0, " ", Color::Blue),
+                (0, 0, "说", Color::Blue),
+                (3, 0, " ", Color::Blue),
+                (2, 0, "明", Color::Blue),
+            ]
+        );
+    }
+
+    #[test]
+    fn replacing_wide_glyph_inside_styled_region_reseeds_trailing_cell() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "说", Style::default());
+        prev.set_style(area, Style::new().bg(Color::Blue));
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "中", Style::default());
+        next.set_style(area, Style::new().bg(Color::Blue));
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Blue), (0, 0, "中", Color::Blue)]
+        );
+    }
+
+    #[test]
+    fn wide_glyph_overwriting_styled_trailing_column_clears_it_first() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev[(0, 0)].set_symbol("a");
+        prev[(1, 0)].set_symbol("b").set_bg(Color::Blue);
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "中", Style::default());
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Reset), (0, 0, "中", Color::Reset)]
+        );
+    }
+
+    #[test]
+    fn reversed_wide_glyph_foreground_change_refreshes_trailing_cell() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .fg(Color::Blue)
+                .add_modifier(Modifier::REVERSED),
+        );
+
+        let mut next = Buffer::empty(area);
+        next.set_string(
+            0,
+            0,
+            "한",
+            Style::new().fg(Color::Red).add_modifier(Modifier::REVERSED),
+        );
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol()))
+                .collect::<Vec<_>>(),
+            [(1, 0, " "), (0, 0, "한")]
+        );
+    }
+
+    #[test]
+    fn wide_glyph_ignores_covered_stale_trailing_style() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 3, 1);
+        let mut prev = Buffer::empty(area);
+        prev[(0, 0)]
+            .set_symbol("img")
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(3).unwrap()));
+        // Hidden under the ForcedWidth(3) span, so the terminal displays a blank here.
+        prev[(2, 0)].set_bg(Color::Blue);
+
+        let mut next = Buffer::empty(area);
+        next[(0, 0)].set_symbol("a");
+        next.set_string(1, 0, "中", Style::default());
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol()))
+                .collect::<Vec<_>>(),
+            [(0, 0, "a"), (1, 0, "中")]
+        );
+    }
+
+    #[cfg(feature = "underline-color")]
+    #[test]
+    fn wide_glyph_underline_color_change_refreshes_trailing_cell() {
+        use crate::style::Style;
+
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(Color::Blue),
+        );
+
+        let mut next = Buffer::empty(area);
+        next.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(Color::Red),
+        );
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(
+            diff.iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol()))
+                .collect::<Vec<_>>(),
+            [(1, 0, " "), (0, 0, "한")]
+        );
     }
 
     #[test]
