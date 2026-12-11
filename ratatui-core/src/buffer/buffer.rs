@@ -5,7 +5,7 @@ use core::{cmp, fmt};
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::buffer::{BufferDiff, Cell, CellWidth};
+use crate::buffer::{BufferDiff, Cell, CellDiffOption, CellWidth};
 use crate::layout::{Position, Rect};
 use crate::style::Style;
 use crate::text::{Line, Span};
@@ -678,15 +678,92 @@ impl Buffer {
         }
     }
 
-    /// Resize the buffer so that the mapped area matches the given area and that the buffer
-    /// length is equal to area.width * area.height
+    /// Resizes the buffer so that its mapped area matches `area`.
+    ///
+    /// Cells within the intersection of the previous area and `area` are preserved at their global
+    /// `(x, y)` coordinates. Cells outside the previous area are initialized to [`Cell::EMPTY`],
+    /// and cells outside `area` are discarded. Multi-width cells (including
+    /// [`CellDiffOption::ForcedWidth`]) that are split by a clipped left or right edge, along with
+    /// their covered trailing cells, are replaced with [`Cell::EMPTY`]. Resizing to the same
+    /// `area` is a no-op when `self.content.len()` matches `self.area.area() as usize`. If that
+    /// invariant is broken, existing cells are not copied and the resized buffer is initialized to
+    /// [`Cell::EMPTY`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ratatui_core::buffer::Buffer;
+    /// use ratatui_core::layout::Rect;
+    ///
+    /// let mut buffer = Buffer::with_lines(["01234", "abcde"]);
+    /// buffer.resize(Rect::new(1, 1, 3, 1));
+    /// assert_eq!(buffer[(1, 1)].symbol(), "b");
+    /// assert_eq!(buffer[(2, 1)].symbol(), "c");
+    /// assert_eq!(buffer[(3, 1)].symbol(), "d");
+    /// ```
     pub fn resize(&mut self, area: Rect) {
         let length = area.area() as usize;
-        if self.content.len() > length {
-            self.content.truncate(length);
-        } else {
-            self.content.resize(length, Cell::EMPTY);
+        if self.area == area && self.content.len() == length {
+            return;
         }
+
+        if self.area.x == area.x
+            && self.area.y == area.y
+            && self.area.width == area.width
+            && self.content.len() == self.area.area() as usize
+        {
+            self.content.resize(length, Cell::EMPTY);
+            self.area = area;
+            return;
+        }
+
+        let mut new_content = vec![Cell::EMPTY; length];
+        let intersection = self.area.intersection(area);
+        if !intersection.is_empty() && self.content.len() == self.area.area() as usize {
+            let row_width = usize::from(intersection.width);
+            let old_width = usize::from(self.area.width);
+            let new_width = usize::from(area.width);
+            let left_clip = usize::from(intersection.left() - self.area.x);
+            let new_x_offset = usize::from(intersection.left() - area.x);
+            let clip_end = left_clip + row_width;
+            let right_clipped = clip_end < old_width;
+
+            for y in intersection.top()..intersection.bottom() {
+                let old_row_start = usize::from(y - self.area.y) * old_width;
+                let old_row = &mut self.content[old_row_start..old_row_start + old_width];
+
+                let mut col = 0;
+                if left_clip > 0 {
+                    while col < left_clip {
+                        col = col.saturating_add(cell_span(&old_row[col]));
+                    }
+                }
+                let copy_start = col.min(clip_end);
+
+                let mut copy_end = clip_end;
+                if right_clipped {
+                    let mut c = copy_start;
+                    while c < clip_end {
+                        let span = cell_span(&old_row[c]);
+                        if c.saturating_add(span) > clip_end {
+                            copy_end = c;
+                            break;
+                        }
+                        c += span;
+                    }
+                }
+
+                if copy_start < copy_end {
+                    let copy_len = copy_end - copy_start;
+                    let new_start = usize::from(y - area.y) * new_width
+                        + new_x_offset
+                        + (copy_start - left_clip);
+                    new_content[new_start..new_start + copy_len]
+                        .swap_with_slice(&mut old_row[copy_start..copy_end]);
+                }
+            }
+        }
+        self.content = new_content;
         self.area = area;
     }
 
@@ -913,6 +990,22 @@ impl fmt::Debug for Buffer {
     }
 }
 
+/// Returns the horizontal display span of a cell as interpreted by [`BufferDiff`].
+///
+/// Skipped cells do not paint over following columns, so they advance by one cell. All other cells
+/// occupy at least one column using [`CellWidth::cell_width`], which respects
+/// [`CellDiffOption::ForcedWidth`].
+#[allow(deprecated)]
+fn cell_span(cell: &Cell) -> usize {
+    if matches!(cell.diff_option, CellDiffOption::Skip)
+        || (cell.skip && matches!(cell.diff_option, CellDiffOption::None))
+    {
+        1
+    } else {
+        usize::from(cell.cell_width()).max(1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(not(feature = "std"))]
@@ -928,7 +1021,6 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::*;
-    use crate::buffer::CellDiffOption;
     use crate::style::{Color, Modifier, Stylize};
 
     #[test]
@@ -2040,5 +2132,287 @@ mod tests {
                 .map(|(x, y, c)| (x, y, c.symbol(), c.fg))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn resize_preserves_cells_at_global_coordinates() {
+        let mut buffer = Buffer::with_lines(["0123456789", "abcdefghij", "klmnopqrst"]);
+        buffer.resize(Rect::new(1, 1, 5, 1));
+
+        let mut expected = Buffer::with_lines(["bcdef"]);
+        expected.area = Rect::new(1, 1, 5, 1);
+        assert_eq!(buffer, expected);
+    }
+
+    #[test]
+    fn resize_width_change_preserves_rows() {
+        let mut buffer = Buffer::with_lines(["aaaaa", "bbbbb", "ccccc"]);
+        buffer.resize(Rect::new(0, 0, 3, 3));
+
+        assert_eq!(buffer, Buffer::with_lines(["aaa", "bbb", "ccc"]));
+    }
+
+    #[test]
+    fn resize_width_grow_pads_rows_with_empty_cells() {
+        let mut buffer = Buffer::with_lines(["aaa", "bbb"]);
+        buffer.resize(Rect::new(0, 0, 5, 2));
+
+        assert_eq!(buffer, Buffer::with_lines(["aaa  ", "bbb  "]));
+    }
+
+    #[test]
+    fn resize_origin_shift_and_expand_preserves_styles_and_diff_option() {
+        use crate::style::{Color, Modifier};
+
+        let mut buffer = Buffer::empty(Rect::new(2, 2, 2, 2));
+        let styled = Style::new()
+            .fg(Color::Red)
+            .bg(Color::Blue)
+            .add_modifier(Modifier::BOLD);
+        buffer[(2, 2)].set_symbol("A").set_style(styled);
+        buffer[(3, 2)].set_symbol("B");
+        buffer[(2, 3)].set_symbol("C");
+        buffer[(3, 3)]
+            .set_symbol("D")
+            .set_diff_option(CellDiffOption::Skip);
+
+        buffer.resize(Rect::new(1, 1, 4, 4));
+
+        let mut expected_cell = Cell::new("A");
+        expected_cell.set_style(styled);
+
+        assert_eq!(*buffer.area(), Rect::new(1, 1, 4, 4));
+        assert_eq!(buffer[(2, 2)], expected_cell);
+        assert_eq!(buffer[(3, 2)].symbol(), "B");
+        assert_eq!(buffer[(2, 3)].symbol(), "C");
+        assert_eq!(buffer[(3, 3)].symbol(), "D");
+        assert_eq!(buffer[(3, 3)].diff_option, CellDiffOption::Skip);
+
+        for y in 1..5 {
+            for x in 1..5 {
+                if !(2..4).contains(&x) || !(2..4).contains(&y) {
+                    assert_eq!(buffer[(x, y)], Cell::EMPTY);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resize_disjoint_area_fills_with_empty_cells() {
+        let mut buffer = Buffer::with_lines(["abc", "def"]);
+        buffer.resize(Rect::new(10, 10, 3, 2));
+
+        assert_eq!(buffer, Buffer::empty(Rect::new(10, 10, 3, 2)));
+    }
+
+    #[test]
+    fn resize_empty_areas() {
+        let mut buffer = Buffer::with_lines(["abc", "def"]);
+        buffer.resize(Rect::ZERO);
+        assert_eq!(buffer, Buffer::empty(Rect::ZERO));
+
+        buffer.resize(Rect::new(1, 1, 2, 2));
+        assert_eq!(buffer, Buffer::empty(Rect::new(1, 1, 2, 2)));
+
+        let mut zero_width = Buffer::with_lines(["abc"]);
+        zero_width.resize(Rect::new(1, 1, 0, 3));
+        assert_eq!(zero_width, Buffer::empty(Rect::new(1, 1, 0, 3)));
+
+        let mut zero_height = Buffer::with_lines(["abc"]);
+        zero_height.resize(Rect::new(1, 1, 3, 0));
+        assert_eq!(zero_height, Buffer::empty(Rect::new(1, 1, 3, 0)));
+    }
+
+    #[test]
+    fn resize_height_only_same_origin_and_width() {
+        let mut buffer = Buffer::empty(Rect::new(3, 4, 3, 2));
+        buffer.set_string(3, 4, "abc", Style::new());
+        buffer.set_string(3, 5, "def", Style::new());
+
+        buffer.resize(Rect::new(3, 4, 3, 4));
+        assert_eq!(*buffer.area(), Rect::new(3, 4, 3, 4));
+        assert_eq!(buffer[(3, 4)].symbol(), "a");
+        assert_eq!(buffer[(5, 5)].symbol(), "f");
+        assert_eq!(buffer[(3, 6)], Cell::EMPTY);
+        assert_eq!(buffer[(5, 7)], Cell::EMPTY);
+
+        buffer.resize(Rect::new(3, 4, 3, 1));
+        assert_eq!(*buffer.area(), Rect::new(3, 4, 3, 1));
+        assert_eq!(buffer[(3, 4)].symbol(), "a");
+        assert_eq!(buffer[(4, 4)].symbol(), "b");
+        assert_eq!(buffer[(5, 4)].symbol(), "c");
+        assert_eq!(buffer.cell((3, 5)), None);
+    }
+
+    #[test]
+    fn resize_large_buffer_above_u16_max() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 256, 257));
+        buffer[(2, 256)].set_symbol("Z");
+
+        buffer.resize(Rect::new(1, 256, 4, 1));
+
+        let mut expected = Buffer::empty(Rect::new(1, 256, 4, 1));
+        expected[(2, 256)].set_symbol("Z");
+        assert_eq!(buffer, expected);
+    }
+
+    #[test]
+    fn resize_right_edge_resets_split_wide_cells_and_preserves_diff() {
+        let mut buffer = Buffer::with_lines(["你好", "abcd"]);
+        buffer.resize(Rect::new(0, 0, 3, 2));
+        assert_eq!(buffer, Buffer::with_lines(["你 ", "abc"]));
+
+        let empty = Buffer::empty(Rect::new(0, 0, 3, 2));
+        let diff: Vec<(u16, u16, &str)> = empty
+            .diff_iter(&buffer)
+            .map(|(x, y, cell)| (x, y, cell.symbol()))
+            .collect();
+        assert_eq!(
+            diff,
+            vec![(0, 0, "你"), (0, 1, "a"), (1, 1, "b"), (2, 1, "c")]
+        );
+
+        let mut multi_row = Buffer::with_lines(["你好", "世界", "abcd"]);
+        multi_row.resize(Rect::new(0, 0, 3, 3));
+        assert_eq!(multi_row, Buffer::with_lines(["你 ", "世 ", "abc"]));
+
+        let mut emoji = Buffer::with_lines(["😀😀", "abcd"]);
+        emoji.resize(Rect::new(0, 0, 3, 2));
+        assert_eq!(emoji, Buffer::with_lines(["😀 ", "abc"]));
+
+        let mut halfwidth_dakuten = Buffer::with_lines(["ｶﾞｶﾞ", "abcd"]);
+        halfwidth_dakuten.resize(Rect::new(0, 0, 3, 2));
+        assert_eq!(halfwidth_dakuten, Buffer::with_lines(["ｶﾞ ", "abc"]));
+    }
+
+    #[test]
+    fn resize_right_edge_resets_split_forced_width_and_covered_cells() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 2));
+        buffer[(0, 0)].set_symbol("x");
+        buffer[(1, 0)]
+            .set_symbol("img")
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(3).unwrap()));
+        buffer[(2, 0)].set_diff_option(CellDiffOption::Skip);
+        buffer[(3, 0)].set_diff_option(CellDiffOption::Skip);
+        buffer.set_string(0, 1, "abcd", Style::new());
+
+        buffer.resize(Rect::new(0, 0, 3, 2));
+
+        assert_eq!(buffer[(0, 0)].symbol(), "x");
+        assert_eq!(buffer[(1, 0)], Cell::EMPTY);
+        assert_eq!(buffer[(2, 0)], Cell::EMPTY);
+        assert_eq!(buffer[(2, 0)].diff_option, CellDiffOption::None);
+
+        let empty = Buffer::empty(Rect::new(0, 0, 3, 2));
+        let diff: Vec<(u16, u16, &str)> = empty
+            .diff_iter(&buffer)
+            .map(|(x, y, cell)| (x, y, cell.symbol()))
+            .collect();
+        assert_eq!(
+            diff,
+            vec![(0, 0, "x"), (0, 1, "a"), (1, 1, "b"), (2, 1, "c")]
+        );
+
+        let mut wide_forced = Buffer::empty(Rect::new(0, 0, 5, 2));
+        wide_forced[(0, 0)].set_symbol("x");
+        wide_forced[(1, 0)]
+            .set_symbol("img")
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(4).unwrap()));
+        for x in 2..5 {
+            wide_forced[(x, 0)].set_diff_option(CellDiffOption::Skip);
+        }
+        wide_forced.set_string(0, 1, "abcde", Style::new());
+
+        wide_forced.resize(Rect::new(1, 0, 3, 2));
+        for x in 1..4 {
+            assert_eq!(wide_forced[(x, 0)], Cell::EMPTY);
+        }
+        assert_eq!(wide_forced[(1, 1)].symbol(), "b");
+        assert_eq!(wide_forced[(2, 1)].symbol(), "c");
+        assert_eq!(wide_forced[(3, 1)].symbol(), "d");
+    }
+
+    #[test]
+    fn resize_left_edge_resets_covered_skip_and_hidden_cells() {
+        let mut with_skip = Buffer::empty(Rect::new(0, 0, 4, 1));
+        with_skip[(0, 0)].set_symbol("你");
+        with_skip[(1, 0)].set_diff_option(CellDiffOption::Skip);
+        with_skip[(2, 0)].set_symbol("a");
+        with_skip[(3, 0)].set_symbol("b");
+
+        with_skip.resize(Rect::new(1, 0, 3, 1));
+        assert_eq!(with_skip[(1, 0)], Cell::EMPTY);
+        assert_eq!(with_skip[(2, 0)].symbol(), "a");
+        assert_eq!(with_skip[(3, 0)].symbol(), "b");
+
+        let mut prev = Buffer::with_lines(["ZZZ"]);
+        prev.area = Rect::new(1, 0, 3, 1);
+        let diff: Vec<(u16, u16, &str)> = prev
+            .diff_iter(&with_skip)
+            .map(|(x, y, cell)| (x, y, cell.symbol()))
+            .collect();
+        assert_eq!(diff, vec![(1, 0, " "), (2, 0, "a"), (3, 0, "b")]);
+
+        let mut hidden = Buffer::empty(Rect::new(0, 0, 4, 1));
+        hidden[(0, 0)].set_symbol("你");
+        hidden[(1, 0)].set_symbol("b");
+        hidden[(2, 0)].set_symbol("c");
+        hidden[(3, 0)].set_symbol("d");
+
+        hidden.resize(Rect::new(1, 0, 3, 1));
+        assert_eq!(hidden[(1, 0)], Cell::EMPTY);
+        assert_eq!(hidden[(2, 0)].symbol(), "c");
+        assert_eq!(hidden[(3, 0)].symbol(), "d");
+
+        let mut forced = Buffer::empty(Rect::new(0, 0, 5, 1));
+        forced[(0, 0)]
+            .set_symbol("img")
+            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(4).unwrap()));
+        for x in 1..4 {
+            forced[(x, 0)].set_diff_option(CellDiffOption::Skip);
+        }
+        forced[(4, 0)].set_symbol("e");
+
+        forced.resize(Rect::new(2, 0, 3, 1));
+        assert_eq!(forced[(2, 0)], Cell::EMPTY);
+        assert_eq!(forced[(3, 0)], Cell::EMPTY);
+        assert_eq!(forced[(4, 0)].symbol(), "e");
+    }
+
+    #[test]
+    fn resize_left_edge_preserves_standalone_skip_and_skipped_wide_cell() {
+        let mut standalone_skip = Buffer::empty(Rect::new(0, 0, 4, 1));
+        standalone_skip[(0, 0)].set_symbol("x");
+        standalone_skip[(1, 0)].set_diff_option(CellDiffOption::Skip);
+        standalone_skip[(2, 0)].set_symbol("a");
+        standalone_skip[(3, 0)].set_symbol("b");
+
+        standalone_skip.resize(Rect::new(1, 0, 3, 1));
+        assert_eq!(standalone_skip[(1, 0)].diff_option, CellDiffOption::Skip);
+        assert_eq!(standalone_skip[(2, 0)].symbol(), "a");
+        assert_eq!(standalone_skip[(3, 0)].symbol(), "b");
+
+        let mut skipped_wide = Buffer::empty(Rect::new(0, 0, 4, 1));
+        skipped_wide[(0, 0)]
+            .set_symbol("你")
+            .set_diff_option(CellDiffOption::Skip);
+        skipped_wide[(1, 0)].set_symbol("a");
+        skipped_wide[(2, 0)].set_symbol("b");
+        skipped_wide[(3, 0)].set_symbol("c");
+
+        skipped_wide.resize(Rect::new(1, 0, 3, 1));
+        assert_eq!(skipped_wide[(1, 0)].symbol(), "a");
+        assert_eq!(skipped_wide[(2, 0)].symbol(), "b");
+        assert_eq!(skipped_wide[(3, 0)].symbol(), "c");
+    }
+
+    #[test]
+    fn resize_clips_both_left_and_right_wide_cells() {
+        let mut buffer = Buffer::with_lines(["你a好", "vwxyz"]);
+        buffer.resize(Rect::new(1, 0, 3, 2));
+
+        let mut expected = Buffer::with_lines([" a ", "wxy"]);
+        expected.area = Rect::new(1, 0, 3, 2);
+        assert_eq!(buffer, expected);
     }
 }
