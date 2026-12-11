@@ -1,3 +1,5 @@
+use std::hint::black_box;
+
 use criterion::{Bencher, BenchmarkId, Criterion, criterion_group};
 use rand::RngExt;
 use ratatui::buffer::Buffer;
@@ -47,6 +49,21 @@ fn barchart(c: &mut Criterion) {
                 .data(bargroup.clone()),
             render,
         );
+    }
+
+    let bars: Vec<_> = (0..8).map(|i| Bar::new(50 + i).text_value("ok")).collect();
+    for (name, direction, area) in [
+        ("vertical", Direction::Vertical, Rect::new(0, 0, 20, 8)),
+        ("horizontal", Direction::Horizontal, Rect::new(0, 0, 16, 16)),
+    ] {
+        let chart = BarChart::new(bars.clone())
+            .direction(direction)
+            .bar_width(2)
+            .bar_gap(0);
+        let mut buffer = Buffer::empty(area);
+        group.bench_function(BenchmarkId::new("render_custom_values", name), |b| {
+            b.iter(|| (&chart).render(area, black_box(&mut buffer)));
+        });
     }
 
     group.finish();
