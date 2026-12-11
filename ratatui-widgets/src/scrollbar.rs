@@ -625,9 +625,9 @@ impl Scrollbar<'_> {
         // offset do not fit in a `usize`, which panicked in debug builds and rendered a too
         // short thumb in release builds.
         #[inline]
-        const fn rounded_ratio(value: usize, scale: usize, total: usize) -> usize {
+        const fn rounded_ratio(value: usize, scale: usize, total: u128) -> usize {
             let numerator = value as u128 * scale as u128;
-            ((numerator + total as u128 / 2) / total as u128) as usize
+            ((numerator + total / 2) / total) as usize
         }
 
         let track_length = self.track_length_excluding_arrow_heads(area) as usize;
@@ -640,7 +640,7 @@ impl Scrollbar<'_> {
 
         let max_position = state.content_length.saturating_sub(1);
         let start_position = state.position.clamp(0, max_position);
-        let max_viewport_position = max_position.saturating_add(viewport_length);
+        let max_viewport_position = max_position as u128 + viewport_length as u128;
 
         if max_viewport_position == 0 {
             // just in case to prevent division by zero
@@ -667,7 +667,7 @@ impl Scrollbar<'_> {
             rounded_ratio(
                 start_position.min(max_scroll_position),
                 thumb_travel,
-                max_scroll_position,
+                max_scroll_position as u128,
             )
         }
         // Clamp so the thumb always fits within the track (`thumb_start + thumb_length <=
@@ -1458,6 +1458,10 @@ mod tests {
     #[case::maximum_content(
         ScrollbarState::new(usize::MAX).position(usize::MAX - 1).viewport_content_length(2),
         "---------#"
+    )]
+    #[case::maximum_content_and_viewport(
+        ScrollbarState::new(usize::MAX).viewport_content_length(usize::MAX),
+        "#####-----"
     )]
     fn render_scrollbar_with_extreme_state_values(
         #[case] state: ScrollbarState,
