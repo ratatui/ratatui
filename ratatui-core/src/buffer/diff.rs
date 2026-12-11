@@ -151,6 +151,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         return Some((x, y, &self.next[i]));
                     }
                 }
+                // An unchanged single-byte symbol is never wider than its cell, so nothing follows.
+                CellDiffOption::None if current.symbol().len() == 1 && current == previous => {}
                 CellDiffOption::None | CellDiffOption::AlwaysUpdate => {
                     let cell_width = current.cell_width() as usize;
                     if matches!(current.diff_option, CellDiffOption::None) && current == previous {
