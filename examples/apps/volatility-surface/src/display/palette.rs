@@ -3,8 +3,16 @@
 //! This module provides color gradients using the colorgrad library,
 //! including perceptually uniform colormaps and custom gradients.
 
+use std::sync::LazyLock;
+
 use colorgrad::{Color as GradColor, Gradient, LinearGradient};
 use ratatui::style::Color;
+
+/// Whether the terminal is known to support RGB colors.
+static TRUE_COLOR: LazyLock<bool> = LazyLock::new(|| {
+    let terminal = detect_terminal::detect();
+    terminal.color.support.is_true_color()
+});
 
 #[derive(Debug, Clone, Copy)]
 pub enum Palette {
@@ -40,6 +48,8 @@ impl Palette {
     }
 
     /// Get color for a normalized value (0.0 to 1.0)
+    ///
+    /// Falls back to the nearest indexed color unless the terminal is known to support RGB colors.
     pub fn get_color(self, t: f64) -> Color {
         let t = t.clamp(0.0, 1.0);
 
@@ -52,8 +62,13 @@ impl Palette {
             Self::Calm => Box::new(Self::custom_calm()),
         };
 
-        let rgba = grad.at(t as f32).to_rgba8();
-        Color::Rgb(rgba[0], rgba[1], rgba[2])
+        let [red, green, blue, _] = grad.at(t as f32).to_rgba8();
+        if *TRUE_COLOR {
+            Color::Rgb(red, green, blue)
+        } else {
+            let nearest = anstyle_lossy::rgb_to_xterm((red, green, blue).into());
+            Color::Indexed(nearest.index())
+        }
     }
 
     fn custom_phosphor() -> LinearGradient {

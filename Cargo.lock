@@ -87,6 +87,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
+name = "anstyle-lossy"
+version = "1.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d53560f95230b738592d053430b6e0a74f5a7d335097971d18416fe5b908b370"
+dependencies = [
+ "anstyle",
+]
+
+[[package]]
 name = "anstyle-parse"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -532,8 +541,10 @@ dependencies = [
 name = "colors-rgb"
 version = "0.0.0"
 dependencies = [
+ "anstyle-lossy",
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "palette",
  "ratatui",
 ]
@@ -852,8 +863,10 @@ dependencies = [
 name = "demo2"
 version = "0.0.0"
 dependencies = [
+ "anstyle-lossy",
  "color-eyre",
  "crossterm 0.29.0",
+ "detect-terminal",
  "indoc",
  "itertools 0.15.0",
  "jiff",
@@ -4314,9 +4327,11 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "volatility-surface"
 version = "0.0.0"
 dependencies = [
+ "anstyle-lossy",
  "color-eyre",
  "colorgrad",
  "crossterm 0.29.0",
+ "detect-terminal",
  "rand 0.10.4",
  "ratatui",
 ]
