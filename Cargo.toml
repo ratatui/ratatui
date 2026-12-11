@@ -38,6 +38,7 @@ compact_str = { version = "0.10", default-features = false }
 criterion = { version = "0.8", features = ["html_reports"] }
 critical-section = "1.2"
 crossterm = "0.29"
+detect-terminal = "0.2"
 document-features = "0.2.11"
 fakeit = "1"
 hashbrown = "0.17"
