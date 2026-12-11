@@ -967,7 +967,7 @@ impl Table<'_> {
         row: &Row,
     ) {
         let selection_area = Rect {
-            width: selection_width,
+            width: selection_width.min(row_area.width),
             ..row_area
         };
         buf.set_style(selection_area, row.style);
@@ -1512,6 +1512,16 @@ mod tests {
             let table = Table::new(rows, vec![Constraint::Length(5); 2]);
             Widget::render(table, Rect::new(0, 0, 0, 0), &mut buf);
             assert_eq!(buf, Buffer::empty(Rect::new(0, 0, 15, 3)));
+        }
+
+        #[test]
+        fn render_highlight_symbol_within_area() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+            let table =
+                Table::new([Row::new(["a"])], [Constraint::Length(1)]).highlight_symbol(">>");
+            let mut state = TableState::default().with_selected(Some(0));
+            StatefulWidget::render(table, Rect::new(0, 0, 1, 1), &mut buf, &mut state);
+            assert_eq!(buf, Buffer::with_lines([">  "]));
         }
 
         #[test]
