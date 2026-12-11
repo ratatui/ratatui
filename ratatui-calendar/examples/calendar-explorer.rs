@@ -196,27 +196,27 @@ impl StyledCalendar {
     ) -> Monthly<'static, &CalendarEventStore> {
         match self {
             Self::Default => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default()),
             Self::Surrounding => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default())
                 .show_surrounding(Style::new().dim()),
             Self::WeekdaysHeader => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default())
                 .show_weekdays_header(Style::new().bold().green()),
             Self::SurroundingAndWeekdaysHeader => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default())
                 .show_surrounding(Style::new().dim())
                 .show_weekdays_header(Style::new().bold().green()),
             Self::MonthHeader => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default())
                 .show_month_header(Style::new().bold().green()),
             Self::MonthAndWeekdaysHeader => Monthly::new(date, events)
-                .default_style(Style::new().bold().bg(Color::Rgb(50, 50, 50)))
+                .default_style(Style::new().bold().bg(Color::Indexed(236)))
                 .show_month_header(Style::default())
                 .show_weekdays_header(Style::new().bold().dim().light_yellow()),
         }

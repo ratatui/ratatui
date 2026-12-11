@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 color-eyre.workspace = true
+detect-terminal.workspace = true
 ratatui.workspace = true
 
 [lints]
