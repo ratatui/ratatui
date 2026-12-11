@@ -22,11 +22,13 @@ pub struct BufferDiff<'prev, 'next> {
     /// End of the previous cells that sat under a wide glyph which has since been overwritten.
     /// The terminal shows blanks there, whatever the previous buffer holds.
     covered: usize,
-    /// End of the covered range where overwriting carried or cleared a style visible on blank
-    /// cells, so cells in `[0, forced_covered)` must still be emitted even when empty.
+    /// Exclusive end of the prefix that must be repainted because an overwritten or overwriting
+    /// glyph had a style visible on blank cells. Emit cells in `[0, forced_covered)` even when the
+    /// target cell is empty, so the terminal's blank gets the target style.
     forced_covered: usize,
-    /// Monotonic cursor marking the end of the rightmost visible `prev` glyph seen on this row,
-    /// preventing stale hidden trailing cells in `prev` from expanding `covered`.
+    /// Flat index of the next `prev` cell to inspect as a glyph start. Advancing by each glyph's
+    /// width skips stale cells hidden beneath a visible glyph, preventing them from incorrectly
+    /// extending `covered`.
     prev_glyph: usize,
 }
 
