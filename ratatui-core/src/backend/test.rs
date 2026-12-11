@@ -19,13 +19,13 @@ use crate::layout::{Position, Rect, Size};
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use ratatui::backend::{Backend, TestBackend};
+/// ```rust
+/// use ratatui_core::backend::{Backend, TestBackend};
 ///
 /// let mut backend = TestBackend::new(10, 2);
 /// backend.clear()?;
 /// backend.assert_buffer_lines(["          "; 2]);
-/// # Result::Ok(())
+/// # Ok::<(), core::convert::Infallible>(())
 /// ```
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
