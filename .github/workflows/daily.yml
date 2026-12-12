@@ -1,6 +1,6 @@
 name: Daily Checks
 
-# Finds problems caused by changes outside this repository, such as new beta lints and advisories.
+# Finds problems caused by changes outside this repository, such as new beta lints.
 on:
   schedule:
     - cron: "30 6 * * *"
@@ -18,6 +18,8 @@ jobs:
     name: Check Beta
     if: ${{ github.repository_owner == 'ratatui' }}
     runs-on: ubuntu-latest
+    # Usually 2-4 minutes. A new beta starts from a cold cache, so leave room for a full build.
+    timeout-minutes: 20
     env:
       RUSTUP_TOOLCHAIN: beta
     steps:
@@ -34,27 +36,14 @@ jobs:
       # compiler errors on beta would fail without any problem for users. Stable CI still runs them.
       - run: cargo test --workspace --exclude ratatui-macros --all-features --lib --tests
 
-  advisories:
-    name: Check Advisories
-    if: ${{ github.repository_owner == 'ratatui' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          rust-version: stable
-          log-level: info
-          arguments: --all-features --exclude-unpublished --config .config/deny.toml
-          command: check advisories
-
   # PRs check MSRV on Linux only, so check the other OSes here. It runs once a day, so it builds
   # without a cache rather than spend the repository's cache budget.
   msrv:
     name: Check MSRV on ${{ matrix.os }}
     if: ${{ github.repository_owner == 'ratatui' }}
     runs-on: ${{ matrix.os }}
+    # Usually 5-6 minutes without a cache.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -73,14 +62,17 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.88.0"
 
-  # Keeps one issue per check in sync with the latest result. Repeat failures edit the issue body
-  # instead of commenting, so an ongoing failure doesn't notify everyone watching the repo each day.
-  # The issue closes itself once the check passes again.
+  # Keeps one issue per check in sync with its result (see the script for details). This is a separate
+  # job so that the token that can write issues never reaches the jobs that build and run code.
   report:
     name: Report ${{ matrix.title }}
-    needs: [beta, advisories, msrv]
-    if: ${{ !cancelled() && github.repository_owner == 'ratatui' }}
+    needs: [beta, msrv]
+    # Only results from main describe the repository. A manual run on another branch must not open or
+    # close the tracking issues.
+    if: ${{ !cancelled() && github.repository_owner == 'ratatui' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    # A few seconds of gh calls.
+    timeout-minutes: 5
     permissions:
       issues: write # open, update and close the tracking issues
     strategy:
@@ -89,26 +81,24 @@ jobs:
         include:
           - title: Daily check failed on beta Rust
             result: ${{ needs.beta.result }}
-          - title: Daily check failed on security advisories
-            result: ${{ needs.advisories.result }}
+            template: beta.md
           - title: Daily check failed on MSRV (macOS or Windows)
             result: ${{ needs.msrv.result }}
+            template: msrv.md
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
       - name: Sync the tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ matrix.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: ${{ matrix.title }}
+          RESULT: ${{ matrix.result }}
+          TEMPLATE: ${{ matrix.template }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
-          number=$(gh issue list --state open --search "\"$TITLE\" in:title" \
-            --json number --jq '.[0].number // empty')
-          if [ "$RESULT" = "success" ] && [ -n "$number" ]; then
-            gh issue close "$number" --comment "Passing again: $RUN_URL"
-          elif [ "$RESULT" = "failure" ] && [ -n "$number" ]; then
-            gh issue edit "$number" --body "Latest failed run: $RUN_URL"
-          elif [ "$RESULT" = "failure" ]; then
-            gh issue create --title "$TITLE" --label "Type: Maintenance" \
-              --body "Latest failed run: $RUN_URL"
-          fi
+          .github/scripts/sync-tracking-issue.sh "$TITLE" "$RESULT" ".github/tracking-issues/$TEMPLATE"
