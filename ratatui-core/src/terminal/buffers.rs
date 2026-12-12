@@ -113,6 +113,18 @@ impl<B: Backend> Terminal<B> {
         Ok(())
     }
 
+    /// Returns whether applying the current buffer would write any cells to the backend.
+    ///
+    /// This peeks at the diff iterator and stops at the first changed cell. The draw pipeline
+    /// uses it to decide whether the cursor needs hiding before the diff (fallback path) or
+    /// whether an unchanged frame can skip cursor churn entirely.
+    pub(crate) fn has_buffer_updates(&self) -> bool {
+        self.buffers[1 - self.current]
+            .diff_iter(&self.buffers[self.current])
+            .next()
+            .is_some()
+    }
+
     /// Clears the inactive buffer and swaps it with the current buffer.
     ///
     /// This is part of the standard rendering flow (see [`Terminal::try_draw`]). If you render

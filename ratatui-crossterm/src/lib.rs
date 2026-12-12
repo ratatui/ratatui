@@ -81,7 +81,7 @@ use crossterm::style::{
     Colors as CrosstermColors, ContentStyle, Print, SetAttribute, SetBackgroundColor, SetColors,
     SetForegroundColor,
 };
-use crossterm::terminal::{self, Clear};
+use crossterm::terminal::{self, BeginSynchronizedUpdate, Clear, EndSynchronizedUpdate};
 use crossterm::{execute, queue};
 
 cfg_if::cfg_if! {
@@ -376,6 +376,18 @@ where
 
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
+    }
+
+    fn supports_synchronized_update(&self) -> bool {
+        true
+    }
+
+    fn begin_synchronized_update(&mut self) -> io::Result<()> {
+        queue!(self.writer, BeginSynchronizedUpdate)
+    }
+
+    fn end_synchronized_update(&mut self) -> io::Result<()> {
+        queue!(self.writer, EndSynchronizedUpdate)
     }
 }
 
@@ -987,6 +999,17 @@ mod tests {
         backend.restore_cursor_position().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b7\x1b8");
+    }
+
+    #[test]
+    fn synchronized_update_writes_escape_sequences() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        assert!(backend.supports_synchronized_update());
+        backend.begin_synchronized_update().unwrap();
+        backend.end_synchronized_update().unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[?2026h\x1b[?2026l");
     }
 
     #[rstest]
