@@ -64,6 +64,7 @@ mod state;
 /// - [`Table::footer`] sets the footer row of the [`Table`].
 /// - [`Table::widths`] sets the width constraints of each column.
 /// - [`Table::column_spacing`] sets the spacing between each column.
+/// - [`Table::row_spacing`] sets the number of blank lines between each row.
 /// - [`Table::block`] wraps the table in a [`Block`] widget.
 /// - [`Table::style`] sets the base style of the widget.
 /// - [`Table::row_highlight_style`] sets the style of the selected row.
@@ -248,6 +249,9 @@ pub struct Table<'a> {
     /// Space between each column
     column_spacing: u16,
 
+    /// Space between each row
+    row_spacing: u16,
+
     /// A block to wrap the widget in
     block: Option<Block<'a>>,
 
@@ -284,6 +288,7 @@ impl Default for Table<'_> {
             footer: None,
             widths: Vec::new(),
             column_spacing: 1,
+            row_spacing: 0,
             block: None,
             style: Style::new(),
             row_highlight_style: Style::new(),
@@ -470,6 +475,33 @@ impl<'a> Table<'a> {
     #[must_use = "method moves the value of self and returns the modified value"]
     pub const fn column_spacing(mut self, spacing: u16) -> Self {
         self.column_spacing = spacing;
+        self
+    }
+
+    /// Set the number of blank lines between rows
+    ///
+    /// The spacing is added after all rows except the last one in the table.
+    /// It does not apply to the header or footer.
+    /// Default is `0`.
+    ///
+    /// This is a fluent setter method which must be chained or used as it consumes self
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use ratatui::layout::Constraint;
+    /// use ratatui::widgets::{Row, Table};
+    ///
+    /// let rows = [
+    ///     Row::new(vec!["Cell1", "Cell2"]),
+    ///     Row::new(vec!["Cell3", "Cell4"]),
+    /// ];
+    /// let widths = [Constraint::Length(5), Constraint::Length(5)];
+    /// let table = Table::new(rows, widths).row_spacing(1);
+    /// ```
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub const fn row_spacing(mut self, spacing: u16) -> Self {
+        self.row_spacing = spacing;
         self
     }
 
@@ -860,6 +892,17 @@ impl Table<'_> {
         }
     }
 
+    /// Returns the spacing to leave after the row at `index`
+    ///
+    /// The last row in the table gets no spacing, so spacing only appears between rows.
+    const fn row_spacing_after(&self, index: usize) -> u16 {
+        if index + 1 < self.rows.len() {
+            self.row_spacing
+        } else {
+            0
+        }
+    }
+
     /// Render the table rows
     ///
     /// The `x` and `width` fields of each `Rect` in `column_widths` denote the starting
@@ -902,7 +945,10 @@ impl Table<'_> {
             if is_selected {
                 selected_row_area = Some(row_area);
             }
-            y_offset += row.height_with_margin();
+            y_offset = y_offset.saturating_add(
+                row.height_with_margin()
+                    .saturating_add(self.row_spacing_after(i)),
+            );
         }
 
         let selected_column_area = state.selected_column.and_then(|s| {
@@ -1029,13 +1075,16 @@ impl Table<'_> {
         }
 
         let mut end = start;
-        let mut height = 0;
+        let mut height: u16 = 0;
 
-        for item in self.rows.iter().skip(start) {
-            if height + item.height > area.height {
+        for (i, item) in self.rows.iter().enumerate().skip(start) {
+            if height.saturating_add(item.height) > area.height {
                 break;
             }
-            height += item.height_with_margin();
+            height = height.saturating_add(
+                item.height_with_margin()
+                    .saturating_add(self.row_spacing_after(i)),
+            );
             end += 1;
         }
 
@@ -1051,10 +1100,18 @@ impl Table<'_> {
 
             // scroll down until the target index is visible
             while index_to_display >= end {
-                height = height.saturating_add(self.rows[end].height_with_margin());
+                height = height.saturating_add(
+                    self.rows[end]
+                        .height_with_margin()
+                        .saturating_add(self.row_spacing_after(end)),
+                );
                 end += 1;
                 while height > area.height {
-                    height = height.saturating_sub(self.rows[start].height_with_margin());
+                    height = height.saturating_sub(
+                        self.rows[start]
+                            .height_with_margin()
+                            .saturating_add(self.row_spacing_after(start)),
+                    );
                     start += 1;
                 }
             }
@@ -1062,10 +1119,18 @@ impl Table<'_> {
             // scroll up until the target index is visible
             while index_to_display < start {
                 start -= 1;
-                height = height.saturating_add(self.rows[start].height_with_margin());
+                height = height.saturating_add(
+                    self.rows[start]
+                        .height_with_margin()
+                        .saturating_add(self.row_spacing_after(start)),
+                );
                 while height > area.height {
                     end -= 1;
-                    height = height.saturating_sub(self.rows[end].height_with_margin());
+                    height = height.saturating_sub(
+                        self.rows[end]
+                            .height_with_margin()
+                            .saturating_add(self.row_spacing_after(end)),
+                    );
                 }
             }
         }
@@ -1097,22 +1162,31 @@ impl Table<'_> {
         let pad_end = selected
             .saturating_add(scroll_padding)
             .min(last_valid_index);
-        let mut height_around_selected = self.rows[pad_start..=pad_end]
-            .iter()
-            .map(|row| row.height_with_margin() as usize)
+        let mut height_around_selected = (pad_start..=pad_end)
+            .map(|i| {
+                self.rows[i]
+                    .height_with_margin()
+                    .saturating_add(self.row_spacing_after(i)) as usize
+            })
             .sum::<usize>();
 
         while scroll_padding > 0 && height_around_selected > max_height {
             if let Some(index) = selected.checked_sub(scroll_padding) {
-                height_around_selected = height_around_selected
-                    .saturating_sub(self.rows[index].height_with_margin() as usize);
+                height_around_selected = height_around_selected.saturating_sub(
+                    self.rows[index]
+                        .height_with_margin()
+                        .saturating_add(self.row_spacing_after(index)) as usize,
+                );
             }
             if let Some(index) = selected
                 .checked_add(scroll_padding)
                 .filter(|&index| index <= last_valid_index)
             {
-                height_around_selected = height_around_selected
-                    .saturating_sub(self.rows[index].height_with_margin() as usize);
+                height_around_selected = height_around_selected.saturating_sub(
+                    self.rows[index]
+                        .height_with_margin()
+                        .saturating_add(self.row_spacing_after(index)) as usize,
+                );
             }
             scroll_padding -= 1;
         }
@@ -1241,6 +1315,7 @@ mod tests {
         assert_eq!(table.footer, None);
         assert_eq!(table.widths, widths);
         assert_eq!(table.column_spacing, 1);
+        assert_eq!(table.row_spacing, 0);
         assert_eq!(table.block, None);
         assert_eq!(table.style, Style::default());
         assert_eq!(table.row_highlight_style, Style::default());
@@ -1258,6 +1333,7 @@ mod tests {
         assert_eq!(table.footer, None);
         assert_eq!(table.widths, []);
         assert_eq!(table.column_spacing, 1);
+        assert_eq!(table.row_spacing, 0);
         assert_eq!(table.block, None);
         assert_eq!(table.style, Style::default());
         assert_eq!(table.row_highlight_style, Style::default());
@@ -1320,6 +1396,12 @@ mod tests {
     fn column_spacing() {
         let table = Table::default().column_spacing(2);
         assert_eq!(table.column_spacing, 2);
+    }
+
+    #[test]
+    fn row_spacing() {
+        let table = Table::default().row_spacing(1);
+        assert_eq!(table.row_spacing, 1);
     }
 
     #[test]
@@ -1782,6 +1864,119 @@ mod tests {
                 "Cell3 Cell4    ",
             ]);
             assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_with_row_spacing() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 15, 5));
+            let rows = vec![
+                Row::new(vec!["Cell1", "Cell2"]),
+                Row::new(vec!["Cell3", "Cell4"]),
+                Row::new(vec!["Cell5", "Cell6"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5); 2]).row_spacing(1);
+            Widget::render(table, Rect::new(0, 0, 15, 5), &mut buf);
+            #[rustfmt::skip]
+            let expected = Buffer::with_lines([
+                "Cell1 Cell2    ",
+                "               ",
+                "Cell3 Cell4    ",
+                "               ",
+                "Cell5 Cell6    ",
+            ]);
+            assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_with_row_spacing_scrolled_to_last_row() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 5, 5));
+            let rows = vec![
+                Row::new(vec!["Row 0"]),
+                Row::new(vec!["Row 1"]),
+                Row::new(vec!["Row 2"]),
+                Row::new(vec!["Row 3"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5)]).row_spacing(1);
+            let mut state = TableState::new().with_selected(Some(3));
+            StatefulWidget::render(table, Rect::new(0, 0, 5, 5), &mut buf, &mut state);
+            assert_eq!(state.offset, 1);
+            #[rustfmt::skip]
+            let expected = Buffer::with_lines([
+                "Row 1",
+                "     ",
+                "Row 2",
+                "     ",
+                "Row 3",
+            ]);
+            assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_with_row_spacing_and_header_and_footer() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 15, 5));
+            let header = Row::new(vec!["Head1", "Head2"]);
+            let footer = Row::new(vec!["Foot1", "Foot2"]);
+            let rows = vec![
+                Row::new(vec!["Cell1", "Cell2"]),
+                Row::new(vec!["Cell3", "Cell4"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5); 2])
+                .header(header)
+                .footer(footer)
+                .row_spacing(1);
+            Widget::render(table, Rect::new(0, 0, 15, 5), &mut buf);
+            #[rustfmt::skip]
+            let expected = Buffer::with_lines([
+                "Head1 Head2    ",
+                "Cell1 Cell2    ",
+                "               ",
+                "Cell3 Cell4    ",
+                "Foot1 Foot2    ",
+            ]);
+            assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_with_row_spacing_and_row_margin() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 15, 4));
+            let rows = vec![
+                Row::new(vec!["Cell1", "Cell2"]).bottom_margin(1),
+                Row::new(vec!["Cell3", "Cell4"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5); 2]).row_spacing(1);
+            Widget::render(table, Rect::new(0, 0, 15, 4), &mut buf);
+            #[rustfmt::skip]
+            let expected = Buffer::with_lines([
+                "Cell1 Cell2    ",
+                "               ",
+                "               ",
+                "Cell3 Cell4    ",
+            ]);
+            assert_eq!(buf, expected);
+        }
+
+        #[test]
+        fn render_with_max_row_spacing_does_not_panic() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 15, 3));
+            let rows = vec![
+                Row::new(vec!["Cell1", "Cell2"]),
+                Row::new(vec!["Cell3", "Cell4"]),
+                Row::new(vec!["Cell5", "Cell6"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5); 2]).row_spacing(u16::MAX);
+            Widget::render(table, Rect::new(0, 0, 15, 3), &mut buf);
+        }
+
+        #[test]
+        fn render_with_max_row_margin_does_not_panic() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 15, 3));
+            let rows = vec![
+                Row::new(vec!["Cell1", "Cell2"]),
+                Row::new(vec!["Cell3", "Cell4"]).bottom_margin(u16::MAX),
+                Row::new(vec!["Cell5", "Cell6"]),
+            ];
+            let table = Table::new(rows, [Constraint::Length(5); 2]);
+            Widget::render(table, Rect::new(0, 0, 15, 3), &mut buf);
         }
 
         #[test]
