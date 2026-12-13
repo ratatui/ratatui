@@ -2,6 +2,12 @@ pub mod main {
     pub mod barchart;
     pub mod block;
     pub mod buffer;
+    #[cfg(feature = "widget-calendar")]
+    pub mod calendar;
+    #[cfg(not(feature = "widget-calendar"))]
+    pub mod calendar {
+        pub fn benches() {}
+    }
     pub mod canvas;
     pub mod chart;
     pub mod constraints;
@@ -22,6 +28,7 @@ pub use main::*;
 criterion::criterion_main!(
     barchart::benches,
     block::benches,
+    calendar::benches,
     canvas::benches,
     from_string::benches,
     buffer::benches,
