@@ -802,7 +802,7 @@ impl StatefulWidget for &Table<'_> {
             state.select_column(None);
         }
 
-        let selection_width = self.selection_width(state);
+        let selection_width = self.selection_width(state).min(table_area.width);
         let column_widths = self.get_column_widths(table_area.width, selection_width, column_count);
         let (header_area, rows_area, footer_area) = self.layout(table_area);
 
@@ -1857,6 +1857,20 @@ mod tests {
                 "  Cell3 Cell4  ".into(),
                 "               ".into(),
             ]);
+            assert_eq!(buf, expected);
+        }
+
+        /// A highlight symbol wider than the table must not be drawn over the block border.
+        #[test]
+        fn render_with_highlight_symbol_wider_than_table() {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 5, 4));
+            let rows = vec![Row::new(vec!["Cell1"]), Row::new(vec!["Cell2"])];
+            let table = Table::new(rows, [Constraint::Length(5)])
+                .highlight_symbol(">>>>")
+                .block(Block::bordered());
+            let mut state = TableState::new().with_selected(Some(0));
+            StatefulWidget::render(table, buf.area, &mut buf, &mut state);
+            let expected = Buffer::with_lines(["┌───┐", "│>>>│", "│   │", "└───┘"]);
             assert_eq!(buf, expected);
         }
 

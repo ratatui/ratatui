@@ -141,12 +141,22 @@ impl Widget for RatatuiMascot {
         }
 
         for (y, (line1, line2)) in RATATUI_MASCOT.lines().tuples().enumerate() {
+            // The mascot has a fixed size, so a small area can end before it does. Use checked
+            // arithmetic so that an area near the end of the `u16` range clips instead of
+            // overflowing.
+            let Some(y) = area.top().checked_add(y as u16) else {
+                continue;
+            };
+            if y >= area.bottom() {
+                continue;
+            }
             for (x, (ch1, ch2)) in line1.chars().zip(line2.chars()).enumerate() {
-                let x = area.left() + x as u16;
-                let y = area.top() + y as u16;
+                let Some(x) = area.left().checked_add(x as u16) else {
+                    continue;
+                };
 
                 // Check if coordinates are within the buffer area
-                if x >= area.right() || y >= area.bottom() {
+                if x >= area.right() {
                     continue;
                 }
 
@@ -248,6 +258,29 @@ mod tests {
         // This should not panic, even if the buffer is too small to render the mascot.
         mascot.render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines([" "]));
+    }
+
+    #[test]
+    fn render_clips_to_offset_buffer_near_u16_max() {
+        // The mascot is 32x16 cells, so an area that starts near the end of the `u16` range
+        // must be clipped instead of overflowing the cell coordinates.
+        let visible = Rect::new(0, 0, 10, 10);
+        let mut expected = Buffer::empty(visible);
+        RatatuiMascot::new().render(visible, &mut expected);
+
+        let area = Rect::new(u16::MAX - 10, u16::MAX - 10, 10, 10);
+        let mut buffer = Buffer::empty(area);
+        RatatuiMascot::new().render(area, &mut buffer);
+
+        for y in 0..visible.height {
+            for x in 0..visible.width {
+                assert_eq!(
+                    buffer[(area.x + x, area.y + y)],
+                    expected[(x, y)],
+                    "cell ({x}, {y})"
+                );
+            }
+        }
     }
 
     #[test]
