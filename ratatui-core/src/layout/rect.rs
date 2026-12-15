@@ -319,11 +319,20 @@ impl Rect {
     ///
     /// If the two `Rect`s do not intersect, the returned `Rect` will have no area.
     #[must_use = "method returns the modified value"]
-    pub fn intersection(self, other: Self) -> Self {
-        let x1 = max(self.x, other.x);
-        let y1 = max(self.y, other.y);
-        let x2 = min(self.right(), other.right());
-        let y2 = min(self.bottom(), other.bottom());
+    pub const fn intersection(self, other: Self) -> Self {
+        // `cmp::max` and `cmp::min` are not const, so compare by hand.
+        let x1 = if self.x > other.x { self.x } else { other.x };
+        let y1 = if self.y > other.y { self.y } else { other.y };
+        let x2 = if self.right() < other.right() {
+            self.right()
+        } else {
+            other.right()
+        };
+        let y2 = if self.bottom() < other.bottom() {
+            self.bottom()
+        } else {
+            other.bottom()
+        };
         Self {
             x: x1,
             y: y1,
@@ -828,20 +837,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn intersection() {
-        assert_eq!(
-            Rect::new(1, 2, 3, 4).intersection(Rect::new(2, 3, 4, 5)),
-            Rect::new(2, 3, 2, 3)
-        );
+    /// Each case is checked with the arguments both ways round, since `intersection` should not
+    /// depend on argument order. The struct-literal cases describe rects that run past
+    /// `u16::MAX`, which `Rect::new` would clamp.
+    #[rstest]
+    #[case::overlapping(Rect::new(1, 2, 3, 4), Rect::new(2, 3, 4, 5), Rect::new(2, 3, 2, 3))]
+    #[case::disjoint(Rect::new(1, 1, 2, 2), Rect::new(4, 4, 2, 2), Rect::new(4, 4, 0, 0))]
+    #[case::touching_edge(Rect::new(0, 0, 2, 2), Rect::new(2, 0, 2, 2), Rect::new(2, 0, 0, 2))]
+    #[case::overlapping_one_axis(
+        Rect::new(0, 0, 4, 2),
+        Rect::new(1, 5, 2, 2),
+        Rect::new(1, 5, 2, 0)
+    )]
+    #[case::contained(Rect::new(0, 0, 10, 10), Rect::new(2, 3, 4, 5), Rect::new(2, 3, 4, 5))]
+    #[case::max_with_inside(Rect::MAX, Rect::new(1, 2, 3, 4), Rect::new(1, 2, 3, 4))]
+    #[case::max_with_max(Rect::MAX, Rect::MAX, Rect::MAX)]
+    #[case::max_with_ending_at_u16_max(
+        Rect::MAX,
+        Rect::new(u16::MAX - 2, u16::MAX - 2, 2, 2),
+        Rect::new(u16::MAX - 2, u16::MAX - 2, 2, 2)
+    )]
+    #[case::max_with_past_u16_max(
+        Rect::MAX,
+        Rect { x: u16::MAX - 2, y: u16::MAX - 3, width: 10, height: 10 },
+        Rect::new(u16::MAX - 2, u16::MAX - 3, 2, 3)
+    )]
+    #[case::max_with_starting_at_u16_max(
+        Rect::MAX,
+        Rect { x: u16::MAX, y: u16::MAX, width: 1, height: 1 },
+        Rect::new(u16::MAX, u16::MAX, 0, 0)
+    )]
+    fn intersection(#[case] a: Rect, #[case] b: Rect, #[case] expected: Rect) {
+        assert_eq!(a.intersection(b), expected);
+        assert_eq!(b.intersection(a), expected);
     }
 
     #[test]
-    fn intersection_underflow() {
-        assert_eq!(
-            Rect::new(1, 1, 2, 2).intersection(Rect::new(4, 4, 2, 2)),
-            Rect::new(4, 4, 0, 0)
-        );
+    fn intersection_in_const() {
+        const RECT: Rect = Rect::new(1, 2, 3, 4).intersection(Rect::new(2, 3, 4, 5));
+        assert_eq!(RECT, Rect::new(2, 3, 2, 3));
     }
 
     #[test]
