@@ -37,6 +37,8 @@ jobs:
           toolchain: nightly
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: tombi-toml/setup-tombi@8b065414db3c89093b6300c6910167ffe30cd621 # v1.12.0
         with:
           version: "0.9.19"
@@ -83,6 +85,8 @@ jobs:
         with:
           tool: cargo-udeps
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask udeps
 
   # Run cargo clippy.
@@ -98,6 +102,8 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask clippy
 
   # Run markdownlint on all markdown files in the repository.
@@ -131,6 +137,8 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask coverage
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -146,7 +154,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         toolchain: ["1.88.0", "stable"]
         exclude:
-          # MSRV breakage is rarely OS-specific, so check it on Linux only.
+          # MSRV breakage is rarely OS-specific, so PRs check it on Linux only. The daily workflow
+          # checks MSRV on macOS and Windows.
           - os: windows-latest
             toolchain: "1.88.0"
           - os: macos-latest
@@ -165,6 +174,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.toolchain }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask check --all-features
         env:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -184,6 +194,8 @@ jobs:
         with:
           tool: cargo-minimal-versions,cargo-hack
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo minimal-versions check --direct --workspace --all-features --all-targets
 
   build-no-std:
@@ -198,6 +210,8 @@ jobs:
           toolchain: stable
           targets: x86_64-unknown-none, thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # This makes it easier to debug the exact versions of the dependencies
       - run: cargo tree --target x86_64-unknown-none -p ratatui-core
       - run: cargo tree --target x86_64-unknown-none -p ratatui-widgets
@@ -226,6 +240,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-rdme
@@ -253,6 +269,8 @@ jobs:
         with:
           tool: cargo-hack
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask docs
 
   # Run cargo test on the documentation of the crate. This will catch any code examples that don't
@@ -271,6 +289,9 @@ jobs:
         with:
           tool: cargo-hack
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: stable-linux-tests
+          save-if: false
       - run: cargo xtask test-docs
 
   # Run cargo test on the libraries of the crate.
@@ -293,13 +314,16 @@ jobs:
         with:
           tool: cargo-hack
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: stable-linux-tests
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask test-libs
 
   # Run cargo test on all the backends.
   #
-  # Linux runners are plentiful, so each backend gets its own job there. macOS and Windows runners
-  # are limited and slow to start, so their backends run as steps of one job per OS. The backends
-  # share most dependencies, so later steps build incrementally on the earlier ones.
+  # Each OS runs its backends as steps of one job. The backends share most dependencies, so later
+  # steps build incrementally on the earlier ones, and each OS keeps a single cache entry. macOS
+  # runners are also limited, so fewer macOS jobs means less time queued.
   test-backends:
     name: Test ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -307,10 +331,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: crossterm on ubuntu-latest, os: ubuntu-latest, backends: crossterm }
-          - { name: termion on ubuntu-latest, os: ubuntu-latest, backends: termion }
-          - { name: termina on ubuntu-latest, os: ubuntu-latest, backends: termina }
-          - { name: termwiz on ubuntu-latest, os: ubuntu-latest, backends: termwiz }
+          - name: backends on ubuntu-latest
+            os: ubuntu-latest
+            backends: crossterm termion termina termwiz
           - name: backends on macos-latest
             os: macos-latest
             backends: crossterm termion termina termwiz
@@ -330,6 +353,7 @@ jobs:
           # Without a per-matrix key, every backend job on an OS shares one cache entry, and it
           # holds only the dependencies of whichever backend saved it first.
           key: ${{ matrix.backends }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test backends
         shell: bash
         env:

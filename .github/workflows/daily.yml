@@ -49,12 +49,36 @@ jobs:
           arguments: --all-features --exclude-unpublished --config .config/deny.toml
           command: check advisories
 
+  # PRs check MSRV on Linux only, so check the other OSes here. It runs once a day, so it builds
+  # without a cache rather than spend the repository's cache budget.
+  msrv:
+    name: Check MSRV on ${{ matrix.os }}
+    if: ${{ github.repository_owner == 'ratatui' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: "1.88.0"
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-hack
+      - run: cargo xtask check --all-features
+        env:
+          RUSTUP_TOOLCHAIN: "1.88.0"
+
   # Keeps one issue per check in sync with the latest result. Repeat failures edit the issue body
   # instead of commenting, so an ongoing failure doesn't notify everyone watching the repo each day.
   # The issue closes itself once the check passes again.
   report:
     name: Report ${{ matrix.title }}
-    needs: [beta, advisories]
+    needs: [beta, advisories, msrv]
     if: ${{ !cancelled() && github.repository_owner == 'ratatui' }}
     runs-on: ubuntu-latest
     permissions:
@@ -67,6 +91,8 @@ jobs:
             result: ${{ needs.beta.result }}
           - title: Daily check failed on security advisories
             result: ${{ needs.advisories.result }}
+          - title: Daily check failed on MSRV (macOS or Windows)
+            result: ${{ needs.msrv.result }}
     steps:
       - name: Sync the tracking issue
         env:
