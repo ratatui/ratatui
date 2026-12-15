@@ -94,8 +94,7 @@ mod attributes;
 mod backend;
 mod color;
 mod convert;
-mod modifier;
-mod modifier_diff;
+mod draw;
 mod scroll_region;
 mod style;
 

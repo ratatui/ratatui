@@ -1,0 +1,316 @@
+use std::io::{self, Write};
+
+use crossterm::QueueableCommand;
+use crossterm::cursor::MoveTo;
+#[cfg(feature = "underline-color")]
+use crossterm::style::SetUnderlineColor;
+use crossterm::style::{
+    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors, Print,
+    SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
+};
+use ratatui_core::buffer::{Cell, CellWidth};
+use ratatui_core::layout::Position;
+use ratatui_core::style::{Color, Modifier};
+
+use crate::attributes::{ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, matching_attributes};
+use crate::{IntoCrossterm, crossterm};
+
+/// Writes `content` to the terminal, then resets the style.
+///
+/// Each cell sends only the cursor move and style changes that differ from what the terminal
+/// already has, which keeps the output for a frame small.
+pub fn draw<'a, W, I>(writer: &mut W, content: I) -> io::Result<()>
+where
+    W: Write,
+    I: Iterator<Item = (u16, u16, &'a Cell)>,
+{
+    let mut terminal = TerminalState::default();
+    for (x, y, cell) in content {
+        terminal.move_cursor(writer, x, y)?;
+        terminal.set_style(writer, cell)?;
+        writer.queue(Print(cell.symbol()))?;
+        terminal.advance_cursor(x, y, cell);
+    }
+    reset_style(writer)
+}
+
+/// What the terminal holds after the cells written so far.
+///
+/// The fields are plain values rather than borrowing the writer, so the compiler can keep them
+/// in registers across the draw loop; holding the writer measured about 40 instructions per cell
+/// slower.
+#[derive(Default)]
+struct TerminalState {
+    fg: Color,
+    bg: Color,
+    #[cfg(feature = "underline-color")]
+    underline_color: Color,
+    modifier: Modifier,
+    /// Position and width of the last cell written, if the cursor advance it caused is known.
+    last: Option<(Position, u16)>,
+}
+
+impl TerminalState {
+    /// Moves the cursor to (x, y), unless it is already there because this cell directly follows
+    /// the last one on the same row.
+    #[inline]
+    fn move_cursor<W: Write>(&self, writer: &mut W, x: u16, y: u16) -> io::Result<()> {
+        if !matches!(self.last, Some((p, w)) if p.x.checked_add(w) == Some(x) && y == p.y) {
+            writer.queue(MoveTo(x, y))?;
+        }
+        Ok(())
+    }
+
+    /// Records where the cursor ends up after printing `cell` at (x, y).
+    #[inline]
+    fn advance_cursor(&mut self, x: u16, y: u16, cell: &Cell) {
+        let width = cell.cell_width();
+        // A VS16 cluster's terminal cursor advance is not reliably predictable.
+        let uncertain_width = width > 1 && cell.symbol().chars().any(|c| c == '\u{FE0F}');
+        self.last = (!uncertain_width).then_some((Position { x, y }, width));
+    }
+
+    #[inline]
+    fn set_style<W: Write>(&mut self, writer: &mut W, cell: &Cell) -> io::Result<()> {
+        self.set_modifier(writer, cell.modifier)?;
+        self.set_colors(writer, cell.fg, cell.bg)?;
+        #[cfg(feature = "underline-color")]
+        self.set_underline_color(writer, cell.underline_color)?;
+        Ok(())
+    }
+
+    /// Queues only the attributes for modifiers that differ from the last cell, so a cell that
+    /// keeps most of its neighbor's style costs a few bytes rather than a full reset.
+    #[inline]
+    fn set_modifier<W: Write>(&mut self, writer: &mut W, modifier: Modifier) -> io::Result<()> {
+        if modifier == self.modifier {
+            return Ok(());
+        }
+        let removed = self.modifier - modifier;
+        let mut added = modifier - self.modifier;
+        if removed.intersects(Modifier::BOLD | Modifier::DIM) {
+            // NormalIntensity clears both bold and dim, so re-add whichever one is kept.
+            writer.queue(SetAttribute(CrosstermAttribute::NormalIntensity))?;
+            added |= modifier & (Modifier::BOLD | Modifier::DIM);
+        }
+        for attribute in matching_attributes(removed, &REMOVE_ATTRIBUTES) {
+            writer.queue(SetAttribute(attribute))?;
+        }
+        for attribute in matching_attributes(added, &ADD_ATTRIBUTES) {
+            writer.queue(SetAttribute(attribute))?;
+        }
+        self.modifier = modifier;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_colors<W: Write>(&mut self, writer: &mut W, fg: Color, bg: Color) -> io::Result<()> {
+        if fg != self.fg || bg != self.bg {
+            let colors = CrosstermColors::new(fg.into_crossterm(), bg.into_crossterm());
+            writer.queue(SetColors(colors))?;
+            self.fg = fg;
+            self.bg = bg;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "underline-color")]
+    #[inline]
+    fn set_underline_color<W: Write>(&mut self, writer: &mut W, color: Color) -> io::Result<()> {
+        if color != self.underline_color {
+            writer.queue(SetUnderlineColor(color.into_crossterm()))?;
+            self.underline_color = color;
+        }
+        Ok(())
+    }
+}
+
+/// Resets colors and modifiers so later output isn't styled by the last cell.
+fn reset_style<W: Write>(writer: &mut W) -> io::Result<()> {
+    writer.queue(SetForegroundColor(CrosstermColor::Reset))?;
+    writer.queue(SetBackgroundColor(CrosstermColor::Reset))?;
+    #[cfg(feature = "underline-color")]
+    writer.queue(SetUnderlineColor(CrosstermColor::Reset))?;
+    writer.queue(SetAttribute(CrosstermAttribute::Reset))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU16;
+
+    use crossterm::queue;
+    use ratatui_core::backend::Backend;
+    use ratatui_core::buffer::{Buffer, CellDiffOption};
+    use ratatui_core::layout::Rect;
+    use ratatui_core::style::Style;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::CrosstermBackend;
+
+    /// Renders `content` and returns the emitted bytes as a lossy string.
+    fn draw_to_string(content: &[(u16, u16, &Cell)]) -> String {
+        let mut out = Vec::new();
+        CrosstermBackend::new(&mut out)
+            .draw(content.iter().copied())
+            .unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn draw_moves_cursor_after_wide_symbol() {
+        // A double-width glyph advances the terminal cursor by two columns, so writing the
+        // very next cell requires an explicit cursor move. See issue #2651.
+        let wide = Cell::new("\u{2764}\u{FE0F}"); // ❤️ (VS16 emoji presentation)
+        let next = Cell::new("a");
+        let output = draw_to_string(&[(0, 0, &wide), (1, 0, &next)]);
+        let move_to = MoveTo(1, 0).to_string();
+        assert!(
+            output.contains(&move_to),
+            "expected `MoveTo(1, 0)` after a wide glyph, got: {output:?}"
+        );
+    }
+
+    #[test]
+    fn draw_skips_cursor_move_for_contiguous_cells() {
+        let a = Cell::new("a");
+        let b = Cell::new("b");
+        let output = draw_to_string(&[(0, 0, &a), (1, 0, &b)]);
+        assert_eq!(output.matches(&MoveTo(0, 0).to_string()).count(), 1);
+        assert!(!output.contains(&MoveTo(1, 0).to_string()));
+    }
+
+    #[test]
+    fn draw_uses_forced_width_for_cursor_tracking() {
+        // A cell with an escape sequence has an arbitrary text width; the forced width tells
+        // us how far the terminal cursor actually advances.
+        let mut forced = Cell::new("\u{1b}[?25hab");
+        forced.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(2).unwrap()));
+        let next = Cell::new("c");
+        let output = draw_to_string(&[(0, 0, &forced), (2, 0, &next)]);
+        assert!(!output.contains(&MoveTo(2, 0).to_string()));
+        let output = draw_to_string(&[(0, 0, &forced), (1, 0, &next)]);
+        assert!(output.contains(&MoveTo(1, 0).to_string()));
+    }
+
+    #[test]
+    fn draw_moves_cursor_when_previous_width_overflows() {
+        let mut forced = Cell::new("a");
+        forced.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MAX));
+        let next = Cell::new("b");
+        let output = draw_to_string(&[(1, 0, &forced), (0, 0, &next)]);
+        assert!(output.contains(&MoveTo(0, 0).to_string()));
+    }
+
+    #[test]
+    fn draw_moves_cursor_after_wide_symbol_from_buffer_diff() {
+        // End-to-end version of the report in #2651: the diff emits the trailing cell of a
+        // VS16 emoji sequence on purpose, and the backend must reposition before writing it.
+        let area = Rect::new(0, 0, 4, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "aaaa", Style::default());
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "\u{2764}\u{FE0F}bc", Style::default());
+
+        let updates: Vec<_> = prev.diff(&next).into_iter().collect();
+        assert_eq!(
+            updates.iter().map(|(x, _, _)| *x).collect::<Vec<_>>(),
+            [1, 0, 2, 3]
+        );
+        let output = draw_to_string(&updates);
+        assert!(output.contains(&MoveTo(1, 0).to_string()));
+        assert!(output.contains(&MoveTo(0, 0).to_string()));
+        assert!(output.contains(&MoveTo(2, 0).to_string()));
+        assert!(!output.contains(&MoveTo(3, 0).to_string()));
+    }
+
+    #[test]
+    fn draw_clears_trailing_cell_before_repainting_styled_wide_glyph() {
+        let area = Rect::new(0, 0, 3, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(
+            0,
+            0,
+            "한",
+            Style::new()
+                .fg(Color::Red)
+                .add_modifier(Modifier::UNDERLINED),
+        );
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "한", Style::default());
+
+        let updates: Vec<_> = prev.diff(&next).into_iter().collect();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|(x, y, cell)| (*x, *y, cell.symbol()))
+                .collect::<Vec<_>>(),
+            [(1, 0, " "), (0, 0, "한")]
+        );
+
+        let output = draw_to_string(&updates);
+        let clear = output.find(&MoveTo(1, 0).to_string()).unwrap();
+        let repaint = output.find(&MoveTo(0, 0).to_string()).unwrap();
+        let cleared_cell = output.find(' ').unwrap();
+        let repainted_glyph = output.find('한').unwrap();
+
+        assert!(
+            clear < cleared_cell && cleared_cell < repaint && repaint < repainted_glyph,
+            "trailing cell must be cleared before repainting the glyph: {output:?}"
+        );
+    }
+
+    #[test]
+    fn draw_skips_cursor_move_after_wide_symbol_when_contiguous() {
+        // The cell right after a wide glyph's trailing column is where the cursor already is.
+        let wide = Cell::new("\u{1F600}"); // 😀
+        let next = Cell::new("a");
+        let output = draw_to_string(&[(0, 0, &wide), (2, 0, &next)]);
+        assert!(!output.contains(&MoveTo(2, 0).to_string()));
+    }
+
+    #[rstest]
+    #[case(Modifier::BOLD, Modifier::BOLD | Modifier::HIDDEN, &[CrosstermAttribute::Hidden])]
+    #[case(Modifier::BOLD, Modifier::DIM, &[CrosstermAttribute::NormalIntensity, CrosstermAttribute::Dim])]
+    #[case(Modifier::CROSSED_OUT, Modifier::empty(), &[CrosstermAttribute::NotCrossedOut])]
+    #[case(Modifier::DIM, Modifier::BOLD, &[CrosstermAttribute::NormalIntensity, CrosstermAttribute::Bold])]
+    #[case(Modifier::HIDDEN | Modifier::CROSSED_OUT, Modifier::CROSSED_OUT, &[CrosstermAttribute::NoHidden])]
+    #[case(Modifier::HIDDEN | Modifier::DIM, Modifier::BOLD | Modifier::DIM, &[CrosstermAttribute::NoHidden, CrosstermAttribute::Bold])]
+    #[case(Modifier::HIDDEN, Modifier::HIDDEN, &[])]
+    #[case(Modifier::HIDDEN, Modifier::empty(), &[CrosstermAttribute::NoHidden])]
+    #[case(Modifier::REVERSED, Modifier::empty(), &[CrosstermAttribute::NoReverse])]
+    #[case(Modifier::SLOW_BLINK, Modifier::RAPID_BLINK, &[CrosstermAttribute::NoBlink, CrosstermAttribute::RapidBlink])]
+    #[case(Modifier::empty(), Modifier::CROSSED_OUT, &[CrosstermAttribute::CrossedOut])]
+    #[case(Modifier::empty(), Modifier::HIDDEN, &[CrosstermAttribute::Hidden])]
+    #[case(Modifier::empty(), Modifier::REVERSED, &[CrosstermAttribute::Reverse])]
+    #[case(Modifier::empty(), Modifier::UNDERLINED, &[CrosstermAttribute::Underlined])]
+    #[case(Modifier::empty(), Modifier::UNDER_CURLED, &[CrosstermAttribute::Undercurled])]
+    #[case(Modifier::empty(), Modifier::DOUBLE_UNDERLINED, &[CrosstermAttribute::DoubleUnderlined])]
+    #[case(Modifier::empty(), Modifier::UNDER_DOTTED, &[CrosstermAttribute::Underdotted])]
+    #[case(Modifier::empty(), Modifier::UNDER_DASHED, &[CrosstermAttribute::Underdashed])]
+    #[case(Modifier::UNDERLINED, Modifier::UNDER_DASHED, &[CrosstermAttribute::NoUnderline, CrosstermAttribute::Underdashed])]
+    #[case(Modifier::UNDER_DOTTED, Modifier::UNDER_DASHED, &[CrosstermAttribute::NoUnderline, CrosstermAttribute::Underdashed])]
+    fn set_modifier_writes_changed_attributes(
+        #[case] from: Modifier,
+        #[case] to: Modifier,
+        #[case] expected_attributes: &[CrosstermAttribute],
+    ) -> io::Result<()> {
+        let mut actual = Vec::new();
+        let mut terminal = TerminalState {
+            modifier: from,
+            ..TerminalState::default()
+        };
+        terminal.set_modifier(&mut actual, to)?;
+
+        let mut expected = Vec::new();
+        for attribute in expected_attributes {
+            queue!(&mut expected, SetAttribute(*attribute))?;
+        }
+
+        assert_eq!(actual, expected);
+
+        Ok(())
+    }
+}

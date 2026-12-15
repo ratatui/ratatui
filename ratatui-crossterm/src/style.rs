@@ -3,16 +3,14 @@ use crossterm::style::{
 };
 use ratatui_core::style::{Modifier, Style};
 
-use crate::attributes::{
-    ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, matching_attributes, matching_modifiers,
-};
+use crate::attributes::{ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, attribute_set, matching_modifiers};
 use crate::{FromCrossterm, IntoCrossterm, crossterm};
 
 impl IntoCrossterm<ContentStyle> for Style {
     fn into_crossterm(self) -> ContentStyle {
         let style = Self::new().patch(self);
 
-        let mut attributes = added_attributes(style.add_modifier);
+        let mut attributes = attribute_set(style.add_modifier, &ADD_ATTRIBUTES);
         attributes.extend(removed_attributes(style.add_modifier, style.sub_modifier));
 
         ContentStyle {
@@ -27,12 +25,6 @@ impl IntoCrossterm<ContentStyle> for Style {
     }
 }
 
-/// The attributes that turn on the modifiers in `add_modifier`.
-fn added_attributes(add_modifier: Modifier) -> CrosstermAttributes {
-    matching_attributes(add_modifier, &ADD_ATTRIBUTES)
-        .fold(CrosstermAttributes::none(), CrosstermAttributes::with)
-}
-
 /// The attributes that turn off the modifiers in `sub_modifier`.
 ///
 /// Crossterm has one attribute that clears every underline style, so it is only set when the
@@ -41,8 +33,7 @@ fn removed_attributes(add_modifier: Modifier, mut sub_modifier: Modifier) -> Cro
     if add_modifier.intersects(Modifier::ALL_UNDERLINES) {
         sub_modifier -= Modifier::ALL_UNDERLINES;
     }
-    let mut attributes = matching_attributes(sub_modifier, &REMOVE_ATTRIBUTES)
-        .fold(CrosstermAttributes::none(), CrosstermAttributes::with);
+    let mut attributes = attribute_set(sub_modifier, &REMOVE_ATTRIBUTES);
     if sub_modifier.contains(Modifier::BOLD) {
         attributes.set(CrosstermAttribute::NoBold);
     }
