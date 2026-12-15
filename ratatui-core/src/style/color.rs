@@ -318,28 +318,29 @@ impl FromStr for Color {
                 "lightmagenta" => Self::LightMagenta,
                 "lightcyan" => Self::LightCyan,
                 "white" => Self::White,
-                _ => {
-                    if let Ok(index) = s.parse::<u8>() {
-                        Self::Indexed(index)
-                    } else if let Some((r, g, b)) = parse_hex_color(s) {
-                        Self::Rgb(r, g, b)
-                    } else {
-                        return Err(ParseColorError);
-                    }
-                }
+                _ => parse_hex_color(s)
+                    .or_else(|| parse_indexed_color(s))
+                    .ok_or(ParseColorError)?,
             },
         )
     }
 }
 
-fn parse_hex_color(input: &str) -> Option<(u8, u8, u8)> {
-    if !input.starts_with('#') || input.len() != 7 {
+fn parse_hex_color(input: &str) -> Option<Color> {
+    let hex = input.strip_prefix('#')?;
+    // Check the digits ourselves, as `from_str_radix` also accepts a leading `+`.
+    if hex.len() != 6 || hex.bytes().any(|b| !b.is_ascii_hexdigit()) {
         return None;
     }
-    let r = u8::from_str_radix(input.get(1..3)?, 16).ok()?;
-    let g = u8::from_str_radix(input.get(3..5)?, 16).ok()?;
-    let b = u8::from_str_radix(input.get(5..7)?, 16).ok()?;
-    Some((r, g, b))
+    u32::from_str_radix(hex, 16).ok().map(Color::from_u32)
+}
+
+fn parse_indexed_color(input: &str) -> Option<Color> {
+    // Check the digits ourselves, as `u8::from_str` also accepts a leading `+`.
+    if input.bytes().any(|b| !b.is_ascii_digit()) {
+        return None;
+    }
+    input.parse().ok().map(Color::Indexed)
 }
 
 impl fmt::Display for Color {
@@ -656,6 +657,8 @@ mod tests {
             " bcdefa",       // doesn't start with a '#'
             "#abcdef00",     // too many chars
             "#1🦀2",         // len 7 but on char boundaries shouldn't panic
+            "#+f+f+f",       // `from_str_radix` would accept the signs
+            "+5",            // `u8::from_str` would accept the sign
             "resets",        // typo
             "lightblackk",   // typo
         ];
