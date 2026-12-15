@@ -392,7 +392,11 @@ impl Grid for HalfBlockGrid {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        self.pixels[y][x] = Some(color);
+        // using get_mut here because we are indexing the vector with usize values
+        // and we want to make sure we don't panic if the row or column is out of bounds
+        if let Some(pixel) = self.pixels.get_mut(y).and_then(|row| row.get_mut(x)) {
+            *pixel = Some(color);
+        }
     }
 }
 
@@ -1172,6 +1176,7 @@ mod tests {
     fn check_canvas_paint_max() {
         let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 2, &OCTANTS);
         let mut c_grid = CharGrid::new(u16::MAX, 2, 'd');
+        let mut h_grid = HalfBlockGrid::new(u16::MAX, 2);
 
         let max = u16::MAX as usize;
 
@@ -1184,6 +1189,11 @@ mod tests {
         c_grid.paint(0, max, Color::Red);
         c_grid.paint(max, 0, Color::Red);
         c_grid.paint(max, max, Color::Red);
+
+        h_grid.paint(0, 0, Color::Red);
+        h_grid.paint(0, max, Color::Red);
+        h_grid.paint(max, 0, Color::Red);
+        h_grid.paint(max, max, Color::Red);
     }
 
     // We delibately cause integer overflow to check if we don't panic and don't get weird behavior
@@ -1191,15 +1201,18 @@ mod tests {
     fn check_canvas_paint_overflow() {
         let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 3, &BRAILLE);
         let mut c_grid = CharGrid::new(u16::MAX, 3, 'd');
+        let mut h_grid = HalfBlockGrid::new(u16::MAX, 3);
 
         let max = u16::MAX as usize + 10;
 
         // see if we can paint outside bounds
         b_grid.paint(max, max, Color::Red);
         c_grid.paint(max, max, Color::Red);
+        h_grid.paint(max, max, Color::Red);
         // see if we can paint usize max bounds
         b_grid.paint(usize::MAX, usize::MAX, Color::Red);
         c_grid.paint(usize::MAX, usize::MAX, Color::Red);
+        h_grid.paint(usize::MAX, usize::MAX, Color::Red);
     }
 
     #[test]
@@ -1285,5 +1298,46 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    #[test]
+    fn half_block_paint_out_of_bounds_is_ignored() {
+        let area = Rect::new(0, 0, 2, 2);
+        let mut buf = Buffer::empty(area);
+        Canvas::default()
+            .marker(Marker::HalfBlock)
+            .x_bounds([0.0, 2.0])
+            .y_bounds([0.0, 2.0])
+            .paint(|ctx| {
+                let mut painter = Painter::from(&mut *ctx);
+                painter.paint(0, 0, Color::Red);
+                painter.paint(2, 0, Color::Blue);
+                painter.paint(0, 4, Color::Green);
+                painter.paint(usize::MAX, usize::MAX, Color::Yellow);
+                ctx.layer();
+            })
+            .render(area, &mut buf);
+
+        let mut expected = Buffer::empty(area);
+        expected[(0, 0)]
+            .set_char(symbols::half_block::UPPER)
+            .set_fg(Color::Red);
+        assert_eq!(buf, expected);
+    }
+
+    #[rstest]
+    #[case::zero_size(0, 0)]
+    #[case::zero_width(0, 2)]
+    #[case::zero_height(2, 0)]
+    fn half_block_context_with_zero_dimension_does_not_panic(
+        #[case] width: u16,
+        #[case] height: u16,
+    ) {
+        let mut ctx = Context::new(width, height, [0.0, 10.0], [0.0, 10.0], Marker::HalfBlock);
+        ctx.draw(&Points::new(
+            &[(0.0, 0.0), (5.0, 5.0), (10.0, 10.0)],
+            Color::Red,
+        ));
+        ctx.finish();
     }
 }
