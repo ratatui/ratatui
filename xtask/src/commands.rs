@@ -191,6 +191,17 @@ fn test_libs() -> Result<()> {
         "--all-targets",
         "--all-features",
     ])?;
+    // --all-features above tests layout-cache on; this tests it off.
+    // https://github.com/ratatui/ratatui/issues/1820
+    run_cargo(vec![
+        "test",
+        "--package",
+        "ratatui-core",
+        "--lib",
+        "--no-default-features",
+        "--features",
+        "std",
+    ])?;
     let crossterm_feature = CROSSTERM_COMMON_FEATURES.join(",");
     for crossterm_version in crate::CROSSTERM_VERSION_FEATURES {
         let features = format!("{crossterm_feature},{crossterm_version}");
