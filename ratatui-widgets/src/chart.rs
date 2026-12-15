@@ -992,7 +992,7 @@ impl<'a> Chart<'a> {
                 graph_area.left() + max_width_after_y_axis.min(label_width),
             ),
             Alignment::Right => (
-                graph_area.left().saturating_sub(1),
+                graph_area.left().saturating_sub(1).max(chart_area.left()),
                 graph_area.left() + max_width_after_y_axis,
             ),
         };
@@ -2199,5 +2199,55 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    #[test]
+    fn right_aligned_first_x_label_stays_inside_bordered_chart() {
+        let area = Rect::new(0, 0, 12, 7);
+        let mut buf = Buffer::empty(area);
+        Chart::new(vec![])
+            .block(Block::bordered())
+            .x_axis(
+                Axis::default()
+                    .labels(["AAAA", "B", "C"])
+                    .labels_alignment(Alignment::Right),
+            )
+            .render(area, &mut buf);
+
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "┌──────────┐",
+                "│          │",
+                "│          │",
+                "│          │",
+                "│──────────│",
+                "│AAA  B   C│",
+                "└──────────┘",
+            ])
+        );
+    }
+
+    #[test]
+    fn right_aligned_first_x_label_does_not_write_left_of_area() {
+        let mut buf = Buffer::with_lines(["##          "; 5]);
+        Chart::new(vec![])
+            .x_axis(
+                Axis::default()
+                    .labels(["AAAA", "B", "C"])
+                    .labels_alignment(Alignment::Right),
+            )
+            .render(Rect::new(2, 0, 10, 5), &mut buf);
+
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "##          ",
+                "##          ",
+                "##          ",
+                "##──────────",
+                "##AAA  B   C",
+            ])
+        );
     }
 }
