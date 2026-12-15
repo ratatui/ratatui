@@ -1,15 +1,18 @@
+//! The [`CrosstermBackend`] and its [`Backend`] implementation.
+
 use std::io::{self, Write};
 
 use crossterm::cursor::{Hide, MoveTo, RestorePosition, SavePosition, Show};
 use crossterm::style::Print;
 use crossterm::terminal::{self, Clear};
-use crossterm::{QueueableCommand, execute};
+use crossterm::{Command, ExecutableCommand, QueueableCommand};
 use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use ratatui_core::buffer::Cell;
 use ratatui_core::layout::{Position, Size};
 
-use crate::scroll_region::{ScrollDownInRegion, ScrollUpInRegion};
-use crate::{crossterm, draw};
+use crate::draw::TerminalState;
+use crate::scroll_region::ScrollInRegion;
+use crate::{FromCrossterm, IntoCrossterm, crossterm};
 
 /// A [`Backend`] implementation that uses [Crossterm] to render to the terminal.
 ///
@@ -116,6 +119,12 @@ where
     pub const fn writer_mut(&mut self) -> &mut W {
         &mut self.writer
     }
+
+    /// Writes `command` to the terminal and flushes it.
+    fn execute(&mut self, command: impl Command) -> io::Result<()> {
+        self.writer.execute(command)?;
+        Ok(())
+    }
 }
 
 impl<W> Write for CrosstermBackend<W>
@@ -143,35 +152,40 @@ where
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
-        draw::draw(&mut self.writer, content)
+        let mut terminal = TerminalState::new();
+        for (x, y, cell) in content {
+            terminal.move_cursor(&mut self.writer, x, y)?;
+            terminal.set_style(&mut self.writer, cell)?;
+            self.writer.queue(Print(cell.symbol()))?;
+            terminal.advance_cursor(x, y, cell);
+        }
+        terminal.reset(&mut self.writer)
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        execute!(self.writer, Hide)
+        self.execute(Hide)
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        execute!(self.writer, Show)
+        self.execute(Show)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        crossterm::cursor::position()
-            .map(|(x, y)| Position { x, y })
-            .map_err(io::Error::other)
+        crossterm::cursor::position().map(Position::from)
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
-        let Position { x, y } = position.into();
-        execute!(self.writer, MoveTo(x, y))
+        let position = position.into();
+        self.execute(MoveTo(position.x, position.y))
     }
 
     fn save_cursor_position(&mut self) -> io::Result<bool> {
-        execute!(self.writer, SavePosition)?;
+        self.execute(SavePosition)?;
         Ok(true)
     }
 
     fn restore_cursor_position(&mut self) -> io::Result<()> {
-        execute!(self.writer, RestorePosition)
+        self.execute(RestorePosition)
     }
 
     fn clear(&mut self) -> io::Result<()> {
@@ -179,16 +193,7 @@ where
     }
 
     fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
-        execute!(
-            self.writer,
-            Clear(match clear_type {
-                ClearType::All => crossterm::terminal::ClearType::All,
-                ClearType::AfterCursor => crossterm::terminal::ClearType::FromCursorDown,
-                ClearType::BeforeCursor => crossterm::terminal::ClearType::FromCursorUp,
-                ClearType::CurrentLine => crossterm::terminal::ClearType::CurrentLine,
-                ClearType::UntilNewLine => crossterm::terminal::ClearType::UntilNewLine,
-            })
-        )
+        self.execute(Clear(clear_type.into_crossterm()))
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
@@ -199,24 +204,11 @@ where
     }
 
     fn size(&self) -> io::Result<Size> {
-        let (width, height) = terminal::size()?;
-        Ok(Size { width, height })
+        terminal::size().map(Size::from)
     }
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
-        let crossterm::terminal::WindowSize {
-            columns,
-            rows,
-            width,
-            height,
-        } = terminal::window_size()?;
-        Ok(WindowSize {
-            columns_rows: Size {
-                width: columns,
-                height: rows,
-            },
-            pixels: Size { width, height },
-        })
+        terminal::window_size().map(WindowSize::from_crossterm)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -229,25 +221,39 @@ where
     W: Write,
 {
     fn scroll_region_up(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
-        self.writer.queue(ScrollUpInRegion {
-            first_row: region.start,
-            last_row: region.end.saturating_sub(1),
-            lines_to_scroll: amount,
-        })?;
-        self.writer.flush()
+        self.execute(ScrollInRegion::up(region, amount))
     }
 
     fn scroll_region_down(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
-        self.writer.queue(ScrollDownInRegion {
-            first_row: region.start,
-            last_row: region.end.saturating_sub(1),
-            lines_to_scroll: amount,
-        })?;
-        self.writer.flush()
+        self.execute(ScrollInRegion::down(region, amount))
     }
 }
+
+impl IntoCrossterm<terminal::ClearType> for ClearType {
+    fn into_crossterm(self) -> terminal::ClearType {
+        match self {
+            Self::All => terminal::ClearType::All,
+            Self::AfterCursor => terminal::ClearType::FromCursorDown,
+            Self::BeforeCursor => terminal::ClearType::FromCursorUp,
+            Self::CurrentLine => terminal::ClearType::CurrentLine,
+            Self::UntilNewLine => terminal::ClearType::UntilNewLine,
+        }
+    }
+}
+
+impl FromCrossterm<terminal::WindowSize> for WindowSize {
+    fn from_crossterm(value: terminal::WindowSize) -> Self {
+        Self {
+            columns_rows: Size::new(value.columns, value.rows),
+            pixels: Size::new(value.width, value.height),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -258,5 +264,33 @@ mod tests {
         backend.restore_cursor_position().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b7\x1b8");
+    }
+
+    #[rstest]
+    #[case(ClearType::All, terminal::ClearType::All)]
+    #[case(ClearType::AfterCursor, terminal::ClearType::FromCursorDown)]
+    #[case(ClearType::BeforeCursor, terminal::ClearType::FromCursorUp)]
+    #[case(ClearType::CurrentLine, terminal::ClearType::CurrentLine)]
+    #[case(ClearType::UntilNewLine, terminal::ClearType::UntilNewLine)]
+    fn into_crossterm_clear_type(
+        #[case] clear_type: ClearType,
+        #[case] expected: terminal::ClearType,
+    ) {
+        assert_eq!(clear_type.into_crossterm(), expected);
+    }
+
+    #[test]
+    fn from_crossterm_window_size() {
+        let size = terminal::WindowSize {
+            columns: 80,
+            rows: 24,
+            width: 640,
+            height: 480,
+        };
+        let expected = WindowSize {
+            columns_rows: Size::new(80, 24),
+            pixels: Size::new(640, 480),
+        };
+        assert_eq!(WindowSize::from_crossterm(size), expected);
     }
 }

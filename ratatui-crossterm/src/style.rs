@@ -1,3 +1,5 @@
+//! Conversions between a Ratatui [`Style`] and a Crossterm [`ContentStyle`].
+
 use crossterm::style::{
     Attribute as CrosstermAttribute, Attributes as CrosstermAttributes, ContentStyle,
 };

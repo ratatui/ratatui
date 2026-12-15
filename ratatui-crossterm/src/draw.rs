@@ -1,3 +1,5 @@
+//! Tracking what the terminal holds while a frame is drawn.
+
 use std::io::{self, Write};
 
 use crossterm::QueueableCommand;
@@ -5,7 +7,7 @@ use crossterm::cursor::MoveTo;
 #[cfg(feature = "underline-color")]
 use crossterm::style::SetUnderlineColor;
 use crossterm::style::{
-    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors, Print,
+    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors,
     SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
 };
 use ratatui_core::buffer::{Cell, CellWidth};
@@ -15,63 +17,69 @@ use ratatui_core::style::{Color, Modifier};
 use crate::attributes::{ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, matching_attributes};
 use crate::{IntoCrossterm, crossterm};
 
-/// Writes `content` to the terminal, then resets the style.
-///
-/// Each cell sends only the cursor move and style changes that differ from what the terminal
-/// already has, which keeps the output for a frame small.
-pub fn draw<'a, W, I>(writer: &mut W, content: I) -> io::Result<()>
-where
-    W: Write,
-    I: Iterator<Item = (u16, u16, &'a Cell)>,
-{
-    let mut terminal = TerminalState::default();
-    for (x, y, cell) in content {
-        terminal.move_cursor(writer, x, y)?;
-        terminal.set_style(writer, cell)?;
-        writer.queue(Print(cell.symbol()))?;
-        terminal.advance_cursor(x, y, cell);
-    }
-    reset_style(writer)
-}
+/// The modifiers that `NormalIntensity` clears together.
+const INTENSITY: Modifier = Modifier::BOLD.union(Modifier::DIM);
 
-/// What the terminal holds after the cells written so far.
+/// What the terminal holds after the cells written so far in a draw.
 ///
-/// The fields are plain values rather than borrowing the writer, so the compiler can keep them
-/// in registers across the draw loop; holding the writer measured about 40 instructions per cell
-/// slower.
-#[derive(Default)]
-struct TerminalState {
+/// Each cell sends only the cursor move and style changes that differ from this state, which
+/// keeps the output for a frame small. Every draw starts from a new state, so a draw that fails
+/// partway through can't leave a stale one behind for the next.
+///
+/// The writer is passed to each method rather than held here: holding it measured about 40
+/// instructions per cell slower.
+#[derive(Debug)]
+pub struct TerminalState {
+    /// The foreground color of the last cell written.
     fg: Color,
+
+    /// The background color of the last cell written.
     bg: Color,
+
+    /// The underline color of the last cell written.
     #[cfg(feature = "underline-color")]
     underline_color: Color,
+
+    /// The modifiers of the last cell written.
     modifier: Modifier,
+
     /// Position and width of the last cell written, if the cursor advance it caused is known.
     last: Option<(Position, u16)>,
 }
 
 impl TerminalState {
+    /// Creates the state of a terminal with default colors and no modifiers.
+    pub const fn new() -> Self {
+        Self {
+            fg: Color::Reset,
+            bg: Color::Reset,
+            #[cfg(feature = "underline-color")]
+            underline_color: Color::Reset,
+            modifier: Modifier::empty(),
+            last: None,
+        }
+    }
+
     /// Moves the cursor to (x, y), unless it is already there because this cell directly follows
     /// the last one on the same row.
     #[inline]
-    fn move_cursor<W: Write>(&self, writer: &mut W, x: u16, y: u16) -> io::Result<()> {
-        if !matches!(self.last, Some((p, w)) if p.x.checked_add(w) == Some(x) && y == p.y) {
+    pub fn move_cursor<W: Write>(&self, writer: &mut W, x: u16, y: u16) -> io::Result<()> {
+        if !self.cursor_is_at(x, y) {
             writer.queue(MoveTo(x, y))?;
         }
         Ok(())
     }
 
-    /// Records where the cursor ends up after printing `cell` at (x, y).
+    /// Whether the cursor already sits at (x, y) because the last cell printed ends just before
+    /// it on the same row.
     #[inline]
-    fn advance_cursor(&mut self, x: u16, y: u16, cell: &Cell) {
-        let width = cell.cell_width();
-        // A VS16 cluster's terminal cursor advance is not reliably predictable.
-        let uncertain_width = width > 1 && cell.symbol().chars().any(|c| c == '\u{FE0F}');
-        self.last = (!uncertain_width).then_some((Position { x, y }, width));
+    fn cursor_is_at(&self, x: u16, y: u16) -> bool {
+        matches!(self.last, Some((p, w)) if p.x.checked_add(w) == Some(x) && y == p.y)
     }
 
+    /// Brings the terminal's style in line with `cell`, sending only the parts that changed.
     #[inline]
-    fn set_style<W: Write>(&mut self, writer: &mut W, cell: &Cell) -> io::Result<()> {
+    pub fn set_style<W: Write>(&mut self, writer: &mut W, cell: &Cell) -> io::Result<()> {
         self.set_modifier(writer, cell.modifier)?;
         self.set_colors(writer, cell.fg, cell.bg)?;
         #[cfg(feature = "underline-color")]
@@ -88,10 +96,10 @@ impl TerminalState {
         }
         let removed = self.modifier - modifier;
         let mut added = modifier - self.modifier;
-        if removed.intersects(Modifier::BOLD | Modifier::DIM) {
+        if removed.intersects(INTENSITY) {
             // NormalIntensity clears both bold and dim, so re-add whichever one is kept.
             writer.queue(SetAttribute(CrosstermAttribute::NormalIntensity))?;
-            added |= modifier & (Modifier::BOLD | Modifier::DIM);
+            added |= modifier & INTENSITY;
         }
         for attribute in matching_attributes(removed, &REMOVE_ATTRIBUTES) {
             writer.queue(SetAttribute(attribute))?;
@@ -103,6 +111,9 @@ impl TerminalState {
         Ok(())
     }
 
+    /// Sets the foreground and background colors if either differs from the last cell.
+    ///
+    /// Both go in one command because a cell's colors usually change together.
     #[inline]
     fn set_colors<W: Write>(&mut self, writer: &mut W, fg: Color, bg: Color) -> io::Result<()> {
         if fg != self.fg || bg != self.bg {
@@ -114,6 +125,7 @@ impl TerminalState {
         Ok(())
     }
 
+    /// Sets the underline color if it differs from the last cell.
     #[cfg(feature = "underline-color")]
     #[inline]
     fn set_underline_color<W: Write>(&mut self, writer: &mut W, color: Color) -> io::Result<()> {
@@ -123,16 +135,32 @@ impl TerminalState {
         }
         Ok(())
     }
-}
 
-/// Resets colors and modifiers so later output isn't styled by the last cell.
-fn reset_style<W: Write>(writer: &mut W) -> io::Result<()> {
-    writer.queue(SetForegroundColor(CrosstermColor::Reset))?;
-    writer.queue(SetBackgroundColor(CrosstermColor::Reset))?;
-    #[cfg(feature = "underline-color")]
-    writer.queue(SetUnderlineColor(CrosstermColor::Reset))?;
-    writer.queue(SetAttribute(CrosstermAttribute::Reset))?;
-    Ok(())
+    /// Records where the cursor ends up after printing `cell` at (x, y).
+    #[inline]
+    pub fn advance_cursor(&mut self, x: u16, y: u16, cell: &Cell) {
+        let width = cell.cell_width();
+        // A VS16 cluster's terminal cursor advance is not reliably predictable.
+        let uncertain_width = width > 1 && cell.symbol().chars().any(|c| c == '\u{FE0F}');
+        self.last = (!uncertain_width).then_some((Position { x, y }, width));
+    }
+
+    /// Resets the terminal's colors and modifiers at the end of a draw, so later output isn't
+    /// styled by the last cell.
+    #[expect(
+        clippy::unused_self,
+        reason = "taking the state by value ends its use with the draw"
+    )]
+    pub fn reset<W: Write>(self, writer: &mut W) -> io::Result<()> {
+        // `SetAttribute(Reset)` alone resets colors too on ANSI terminals, but legacy Windows
+        // consoles ignore attributes and only honor the explicit color resets.
+        writer.queue(SetForegroundColor(CrosstermColor::Reset))?;
+        writer.queue(SetBackgroundColor(CrosstermColor::Reset))?;
+        #[cfg(feature = "underline-color")]
+        writer.queue(SetUnderlineColor(CrosstermColor::Reset))?;
+        writer.queue(SetAttribute(CrosstermAttribute::Reset))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -300,7 +328,7 @@ mod tests {
         let mut actual = Vec::new();
         let mut terminal = TerminalState {
             modifier: from,
-            ..TerminalState::default()
+            ..TerminalState::new()
         };
         terminal.set_modifier(&mut actual, to)?;
 
