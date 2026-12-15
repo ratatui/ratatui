@@ -802,7 +802,7 @@ impl<'a> Chart<'a> {
         let mut title_y = None;
         if let Some(ref title) = self.y_axis.title {
             let w = title.width() as u16;
-            if w + 1 < graph_area.width && graph_area.height > 2 {
+            if w.saturating_add(1) < graph_area.width && graph_area.height > 2 {
                 title_y = Some(Position::new(x, area.top()));
             }
         }
@@ -815,8 +815,9 @@ impl<'a> Chart<'a> {
                 .filter_map(|d| Some(d.name.as_ref()?.width() as u16));
 
             if let Some(inner_width) = legends.clone().max() {
-                let legend_width = inner_width + 2;
-                let legend_height = legends.count() as u16 + 2;
+                let legend_width = inner_width.saturating_add(2);
+                let legend_count = u16::try_from(legends.count()).unwrap_or(u16::MAX);
+                let legend_height = legend_count.saturating_add(2);
 
                 let [max_legend_width] = Layout::horizontal([self.hidden_legend_constraints.0])
                     .flex(Flex::Start)
@@ -894,7 +895,7 @@ impl<'a> Chart<'a> {
     ) {
         let Some(y) = layout.label_x else { return };
         let labels = &self.x_axis.labels;
-        let labels_len = labels.len() as u16;
+        let labels_len = u16::try_from(labels.len()).unwrap_or(u16::MAX);
         if labels_len < 2 {
             return;
         }
@@ -934,8 +935,8 @@ impl<'a> Chart<'a> {
         let min_x = first_label_area.right().saturating_add(1);
         let max_x = last_label_area.x.saturating_sub(2);
 
-        for (i, label) in labels[1..labels.len() - 1].iter().enumerate() {
-            let index = i as u16 + 1;
+        let middle_labels = &labels[1..labels.len() - 1];
+        for (index, label) in (1..labels_len - 1).zip(middle_labels) {
             let tick = Self::x_label_tick(graph_area, index, labels_len);
             if tick < min_x || tick > max_x {
                 continue;
@@ -1018,7 +1019,7 @@ impl<'a> Chart<'a> {
     ) {
         let Some(x) = layout.label_y else { return };
         let labels = &self.y_axis.labels;
-        let labels_len = labels.len() as u16;
+        let labels_len = u16::try_from(labels.len()).unwrap_or(u16::MAX);
         if labels_len < 2 {
             return;
         }
@@ -2268,5 +2269,43 @@ mod tests {
 
         // 1799 is the top label. It only reaches row 0 when the spacing product does not wrap.
         assert_eq!(buffer[(0, 0)].symbol(), "1");
+    }
+
+    /// A y title 65,535 columns wide used to overflow `width + 1`.
+    #[test]
+    fn y_title_u16_max_wide_does_not_panic() {
+        let title = "x".repeat(usize::from(u16::MAX));
+        let chart = Chart::new(vec![]).y_axis(Axis::default().title(title));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
+    }
+
+    /// A legend wider than `u16::MAX` (name plus borders) used to overflow.
+    #[test]
+    fn legend_u16_max_wide_does_not_panic() {
+        let name = "x".repeat(usize::from(u16::MAX - 1));
+        let chart = Chart::new(vec![Dataset::default().name(name)]);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
+    }
+
+    /// A legend taller than `u16::MAX` (one row per named dataset plus borders) used to overflow.
+    #[test]
+    fn legend_u16_max_tall_does_not_panic() {
+        let datasets: Vec<Dataset> = (0..u16::MAX)
+            .map(|_| Dataset::default().name("D"))
+            .collect();
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        Chart::new(datasets).render(buffer.area, &mut buffer);
+    }
+
+    /// More x labels than a `u16` can count used to wrap the label count and overflow the
+    /// middle-label index.
+    #[test]
+    fn x_labels_more_than_u16_max_do_not_panic() {
+        let labels: Vec<String> = (0..65_538).map(|i| i.to_string()).collect();
+        let chart = Chart::new(vec![]).x_axis(Axis::default().labels(labels));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
     }
 }
