@@ -168,6 +168,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use crossterm::queue;
+    use crossterm::style::Print;
     use ratatui_core::backend::Backend;
     use ratatui_core::buffer::{Buffer, CellDiffOption};
     use ratatui_core::layout::Rect;
@@ -340,5 +341,128 @@ mod tests {
         assert_eq!(actual, expected);
 
         Ok(())
+    }
+
+    /// Renders `content` and returns the emitted bytes.
+    fn draw_bytes(content: &[(u16, u16, &Cell)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        CrosstermBackend::new(&mut out)
+            .draw(content.iter().copied())
+            .unwrap();
+        out
+    }
+
+    /// The bytes `TerminalState::reset` writes at the end of every draw.
+    fn reset_bytes() -> Vec<u8> {
+        let mut out = Vec::new();
+        TerminalState::new().reset(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn draw_sends_an_unchanged_style_once() {
+        let mut cell = Cell::new("a");
+        cell.set_style(Style::new().fg(Color::Red).bg(Color::Blue));
+
+        let actual = draw_bytes(&[(0, 0, &cell), (1, 0, &cell)]);
+
+        let mut expected = Vec::new();
+        let colors = CrosstermColors::new(CrosstermColor::DarkRed, CrosstermColor::DarkBlue);
+        queue!(
+            expected,
+            MoveTo(0, 0),
+            SetColors(colors),
+            Print("a"),
+            Print("a")
+        )
+        .unwrap();
+        expected.extend(reset_bytes());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn draw_moves_cursor_for_the_first_cell_of_each_draw() {
+        let cell = Cell::new("a");
+        let mut out = Vec::new();
+        let mut backend = CrosstermBackend::new(&mut out);
+
+        backend.draw([(0, 0, &cell)].into_iter()).unwrap();
+        backend.draw([(1, 0, &cell)].into_iter()).unwrap();
+
+        let mut expected = Vec::new();
+        queue!(expected, MoveTo(0, 0), Print("a")).unwrap();
+        expected.extend(reset_bytes());
+        queue!(expected, MoveTo(1, 0), Print("a")).unwrap();
+        expected.extend(reset_bytes());
+        assert_eq!(out, expected);
+    }
+
+    #[cfg(feature = "underline-color")]
+    #[test]
+    fn draw_sends_underline_color_when_it_changes() {
+        let mut cell = Cell::new("a");
+        cell.set_style(Style::new().underline_color(Color::Green));
+
+        let actual = draw_bytes(&[(0, 0, &cell), (1, 0, &cell)]);
+
+        let mut expected = Vec::new();
+        queue!(
+            expected,
+            MoveTo(0, 0),
+            SetUnderlineColor(CrosstermColor::DarkGreen),
+            Print("a"),
+            Print("a")
+        )
+        .unwrap();
+        expected.extend(reset_bytes());
+        assert_eq!(actual, expected);
+    }
+
+    /// A writer that fails the first write that would take it past `fail_at` bytes, then accepts
+    /// everything after that.
+    struct FailOnceWriter {
+        bytes: Vec<u8>,
+        fail_at: Option<usize>,
+    }
+
+    impl Write for FailOnceWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self
+                .fail_at
+                .is_some_and(|limit| self.bytes.len() + buf.len() > limit)
+            {
+                self.fail_at = None;
+                return Err(io::Error::other("write failed"));
+            }
+            self.bytes.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn draw_after_a_failed_draw_resends_cursor_and_style() {
+        let mut cell = Cell::new("a");
+        cell.set_style(Style::new().fg(Color::Red).bg(Color::Blue));
+        let colors = CrosstermColors::new(CrosstermColor::DarkRed, CrosstermColor::DarkBlue);
+        let mut before_print = Vec::new();
+        queue!(before_print, MoveTo(0, 0), SetColors(colors)).unwrap();
+        let writer = FailOnceWriter {
+            bytes: Vec::new(),
+            fail_at: Some(before_print.len()),
+        };
+        let mut backend = CrosstermBackend::new(writer);
+
+        let failed = backend.draw([(0, 0, &cell)].into_iter());
+        backend.writer_mut().bytes.clear();
+        backend.draw([(1, 0, &cell)].into_iter()).unwrap();
+
+        assert!(failed.is_err());
+        let mut expected = Vec::new();
+        queue!(expected, MoveTo(1, 0), SetColors(colors), Print("a")).unwrap();
+        expected.extend(reset_bytes());
+        assert_eq!(backend.writer().bytes, expected);
     }
 }

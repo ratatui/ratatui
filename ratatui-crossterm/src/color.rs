@@ -90,4 +90,28 @@ mod tests {
     fn from_crossterm_color(#[case] crossterm_color: CrosstermColor, #[case] color: Color) {
         assert_eq!(Color::from_crossterm(crossterm_color), color);
     }
+
+    #[rstest]
+    #[case(Color::Reset, CrosstermColor::Reset)]
+    #[case(Color::Black, CrosstermColor::Black)]
+    #[case(Color::Red, CrosstermColor::DarkRed)]
+    #[case(Color::Green, CrosstermColor::DarkGreen)]
+    #[case(Color::Yellow, CrosstermColor::DarkYellow)]
+    #[case(Color::Blue, CrosstermColor::DarkBlue)]
+    #[case(Color::Magenta, CrosstermColor::DarkMagenta)]
+    #[case(Color::Cyan, CrosstermColor::DarkCyan)]
+    #[case(Color::Gray, CrosstermColor::Grey)]
+    #[case(Color::DarkGray, CrosstermColor::DarkGrey)]
+    #[case(Color::LightRed, CrosstermColor::Red)]
+    #[case(Color::LightGreen, CrosstermColor::Green)]
+    #[case(Color::LightBlue, CrosstermColor::Blue)]
+    #[case(Color::LightYellow, CrosstermColor::Yellow)]
+    #[case(Color::LightMagenta, CrosstermColor::Magenta)]
+    #[case(Color::LightCyan, CrosstermColor::Cyan)]
+    #[case(Color::White, CrosstermColor::White)]
+    #[case(Color::Indexed(32), CrosstermColor::AnsiValue(32))]
+    #[case(Color::Rgb(10, 20, 30), CrosstermColor::Rgb { r: 10, g: 20, b: 30 })]
+    fn into_crossterm_color(#[case] color: Color, #[case] crossterm_color: CrosstermColor) {
+        assert_eq!(color.into_crossterm(), crossterm_color);
+    }
 }

@@ -293,4 +293,115 @@ mod tests {
         };
         assert_eq!(WindowSize::from_crossterm(size), expected);
     }
+
+    #[test]
+    fn hide_and_show_cursor_write_escape_sequences() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.hide_cursor().unwrap();
+        backend.show_cursor().unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[?25l\x1b[?25h");
+    }
+
+    #[test]
+    fn set_cursor_position_writes_one_based_row_and_column() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.set_cursor_position(Position::new(3, 4)).unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[5;4H");
+    }
+
+    #[rstest]
+    #[case(ClearType::All, b"\x1b[2J")]
+    #[case(ClearType::AfterCursor, b"\x1b[J")]
+    #[case(ClearType::BeforeCursor, b"\x1b[1J")]
+    #[case(ClearType::CurrentLine, b"\x1b[2K")]
+    #[case(ClearType::UntilNewLine, b"\x1b[K")]
+    fn clear_region_writes_escape_sequence(#[case] clear_type: ClearType, #[case] expected: &[u8]) {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.clear_region(clear_type).unwrap();
+
+        assert_eq!(backend.writer(), expected);
+    }
+
+    #[test]
+    fn append_lines_writes_newlines() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.append_lines(3).unwrap();
+
+        assert_eq!(backend.writer(), b"\n\n\n");
+    }
+
+    #[test]
+    fn scroll_region_writes_region_scroll_and_reset() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.scroll_region_up(2..5, 2).unwrap();
+        backend.scroll_region_down(2..5, 1).unwrap();
+
+        assert_eq!(
+            backend.writer(),
+            b"\x1b[3;5r\x1b[2S\x1b[r\x1b[3;5r\x1b[1T\x1b[r"
+        );
+    }
+
+    /// A writer that records what was written and how many times it was flushed.
+    #[derive(Default)]
+    struct RecordingWriter {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl Write for RecordingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.bytes.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_passes_bytes_through_to_the_writer() {
+        let mut backend = CrosstermBackend::new(RecordingWriter::default());
+
+        Write::write_all(&mut backend, b"abc").unwrap();
+        Write::flush(&mut backend).unwrap();
+
+        assert_eq!(backend.writer().bytes, b"abc");
+        assert_eq!(backend.writer().flushes, 1);
+    }
+
+    #[test]
+    fn backend_flush_flushes_the_writer() {
+        let mut backend = CrosstermBackend::new(RecordingWriter::default());
+
+        Backend::flush(&mut backend).unwrap();
+
+        assert_eq!(backend.writer().flushes, 1);
+    }
+
+    #[test]
+    fn writer_mut_writes_to_the_writer() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.writer_mut().extend_from_slice(b"abc");
+
+        assert_eq!(backend.writer(), b"abc");
+    }
+
+    #[test]
+    fn clear_clears_the_whole_screen() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        backend.clear().unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[2J");
+    }
 }
