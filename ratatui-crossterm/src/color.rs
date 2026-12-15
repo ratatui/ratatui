@@ -3,10 +3,10 @@
 //! The two crates name the 16 standard colors differently: Ratatui's `Red` is Crossterm's
 //! `DarkRed`, and Ratatui's `LightRed` is Crossterm's `Red`.
 
-use crossterm::style::Color as CrosstermColor;
 use ratatui_core::style::Color;
 
-use crate::{FromCrossterm, IntoCrossterm, crossterm};
+use crate::crossterm::style::Color as CrosstermColor;
+use crate::{FromCrossterm, IntoCrossterm};
 
 impl IntoCrossterm<CrosstermColor> for Color {
     fn into_crossterm(self) -> CrosstermColor {

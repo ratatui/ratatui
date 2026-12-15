@@ -92,11 +92,13 @@ use crossterm_0_28 as _;
 
 mod attributes;
 mod backend;
+mod cell_writer;
+mod clear_type;
 mod color;
 mod convert;
-mod draw;
 mod scroll_region;
 mod style;
+mod window_size;
 
 pub use backend::CrosstermBackend;
 pub use convert::{FromCrossterm, IntoCrossterm};

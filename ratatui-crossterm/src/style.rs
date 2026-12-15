@@ -1,18 +1,15 @@
 //! Conversions between a Ratatui [`Style`] and a Crossterm [`ContentStyle`].
 
-use crossterm::style::{
-    Attribute as CrosstermAttribute, Attributes as CrosstermAttributes, ContentStyle,
-};
 use ratatui_core::style::{Modifier, Style};
 
-use crate::attributes::{ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, attribute_set, matching_modifiers};
-use crate::{FromCrossterm, IntoCrossterm, crossterm};
+use crate::crossterm::style::{Attributes as CrosstermAttributes, ContentStyle};
+use crate::{FromCrossterm, IntoCrossterm, attributes};
 
 impl IntoCrossterm<ContentStyle> for Style {
     fn into_crossterm(self) -> ContentStyle {
         let style = Self::new().patch(self);
 
-        let mut attributes = attribute_set(style.add_modifier, &ADD_ATTRIBUTES);
+        let mut attributes = attributes::turn_on(style.add_modifier);
         attributes.extend(removed_attributes(style.add_modifier, style.sub_modifier));
 
         ContentStyle {
@@ -35,45 +32,30 @@ fn removed_attributes(add_modifier: Modifier, mut sub_modifier: Modifier) -> Cro
     if add_modifier.intersects(Modifier::ALL_UNDERLINES) {
         sub_modifier -= Modifier::ALL_UNDERLINES;
     }
-    let mut attributes = attribute_set(sub_modifier, &REMOVE_ATTRIBUTES);
-    if sub_modifier.contains(Modifier::BOLD) {
-        attributes.set(CrosstermAttribute::NoBold);
-    }
-    if sub_modifier.contains(Modifier::DIM) {
-        attributes.set(CrosstermAttribute::NormalIntensity);
-    }
-    attributes
+    attributes::turn_off(sub_modifier)
 }
 
 impl FromCrossterm<ContentStyle> for Style {
     fn from_crossterm(value: ContentStyle) -> Self {
-        let mut sub_modifier = matching_modifiers(value.attributes, &REMOVE_ATTRIBUTES);
-        if value.attributes.has(CrosstermAttribute::NoBold) {
-            sub_modifier |= Modifier::BOLD;
-        }
-        if value.attributes.has(CrosstermAttribute::NormalIntensity) {
-            sub_modifier |= Modifier::BOLD | Modifier::DIM;
-        }
-
         let style = Self {
             fg: value.foreground_color.map(FromCrossterm::from_crossterm),
             bg: value.background_color.map(FromCrossterm::from_crossterm),
             #[cfg(feature = "underline-color")]
             underline_color: value.underline_color.map(FromCrossterm::from_crossterm),
             add_modifier: Modifier::from_crossterm(value.attributes),
-            sub_modifier,
+            sub_modifier: attributes::turned_off_by(value.attributes),
         };
         Self::new().patch(style)
     }
 }
 #[cfg(test)]
 mod tests {
-    use crossterm::style::Color as CrosstermColor;
     use ratatui_core::buffer::Cell;
     use ratatui_core::style::Color;
     use rstest::rstest;
 
     use super::*;
+    use crate::crossterm::style::{Attribute as CrosstermAttribute, Color as CrosstermColor};
 
     #[rstest]
     #[case(ContentStyle::default(), Style::default())]

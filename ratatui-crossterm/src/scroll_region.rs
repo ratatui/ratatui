@@ -26,8 +26,8 @@ pub struct ScrollInRegion {
     direction: ScrollDirection,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Which way [`ScrollInRegion`] moves the rows in its region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScrollDirection {
     /// Rows move up, and blank rows appear at the bottom of the region.
     Up,

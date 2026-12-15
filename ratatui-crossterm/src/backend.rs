@@ -2,17 +2,17 @@
 
 use std::io::{self, Write};
 
-use crossterm::cursor::{Hide, MoveTo, RestorePosition, SavePosition, Show};
-use crossterm::style::Print;
-use crossterm::terminal::{self, Clear};
-use crossterm::{Command, ExecutableCommand, QueueableCommand};
 use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use ratatui_core::buffer::Cell;
 use ratatui_core::layout::{Position, Size};
 
-use crate::draw::TerminalState;
+use crate::cell_writer::CellWriter;
+use crate::crossterm::cursor::{Hide, MoveTo, RestorePosition, SavePosition, Show};
+use crate::crossterm::style::Print;
+use crate::crossterm::terminal::{self, Clear};
+use crate::crossterm::{Command, ExecutableCommand, QueueableCommand};
 use crate::scroll_region::ScrollInRegion;
-use crate::{FromCrossterm, IntoCrossterm, crossterm};
+use crate::{FromCrossterm, IntoCrossterm};
 
 /// A [`Backend`] implementation that uses [Crossterm] to render to the terminal.
 ///
@@ -69,6 +69,8 @@ use crate::{FromCrossterm, IntoCrossterm, crossterm};
 /// [`backend`]: ratatui_core::backend
 /// [Crossterm]: https://crates.io/crates/crossterm
 /// [Examples]: https://github.com/ratatui/ratatui/tree/main/examples/README.md
+/// [`crossterm::terminal::enable_raw_mode`]: crate::crossterm::terminal::enable_raw_mode
+/// [`crossterm::terminal::EnterAlternateScreen`]: crate::crossterm::terminal::EnterAlternateScreen
 #[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
 pub struct CrosstermBackend<W: Write> {
     /// The writer used to send commands to the terminal.
@@ -152,14 +154,11 @@ where
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
-        let mut terminal = TerminalState::new();
+        let mut writer = CellWriter::new(&mut self.writer);
         for (x, y, cell) in content {
-            terminal.move_cursor(&mut self.writer, x, y)?;
-            terminal.set_style(&mut self.writer, cell)?;
-            self.writer.queue(Print(cell.symbol()))?;
-            terminal.advance_cursor(x, y, cell);
+            writer.write_cell(x, y, cell)?;
         }
-        terminal.reset(&mut self.writer)
+        writer.reset()
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
@@ -171,7 +170,7 @@ where
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        crossterm::cursor::position().map(Position::from)
+        crate::crossterm::cursor::position().map(Position::from)
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
@@ -229,27 +228,6 @@ where
     }
 }
 
-impl IntoCrossterm<terminal::ClearType> for ClearType {
-    fn into_crossterm(self) -> terminal::ClearType {
-        match self {
-            Self::All => terminal::ClearType::All,
-            Self::AfterCursor => terminal::ClearType::FromCursorDown,
-            Self::BeforeCursor => terminal::ClearType::FromCursorUp,
-            Self::CurrentLine => terminal::ClearType::CurrentLine,
-            Self::UntilNewLine => terminal::ClearType::UntilNewLine,
-        }
-    }
-}
-
-impl FromCrossterm<terminal::WindowSize> for WindowSize {
-    fn from_crossterm(value: terminal::WindowSize) -> Self {
-        Self {
-            columns_rows: Size::new(value.columns, value.rows),
-            pixels: Size::new(value.width, value.height),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -264,34 +242,6 @@ mod tests {
         backend.restore_cursor_position().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b7\x1b8");
-    }
-
-    #[rstest]
-    #[case(ClearType::All, terminal::ClearType::All)]
-    #[case(ClearType::AfterCursor, terminal::ClearType::FromCursorDown)]
-    #[case(ClearType::BeforeCursor, terminal::ClearType::FromCursorUp)]
-    #[case(ClearType::CurrentLine, terminal::ClearType::CurrentLine)]
-    #[case(ClearType::UntilNewLine, terminal::ClearType::UntilNewLine)]
-    fn into_crossterm_clear_type(
-        #[case] clear_type: ClearType,
-        #[case] expected: terminal::ClearType,
-    ) {
-        assert_eq!(clear_type.into_crossterm(), expected);
-    }
-
-    #[test]
-    fn from_crossterm_window_size() {
-        let size = terminal::WindowSize {
-            columns: 80,
-            rows: 24,
-            width: 640,
-            height: 480,
-        };
-        let expected = WindowSize {
-            columns_rows: Size::new(80, 24),
-            pixels: Size::new(640, 480),
-        };
-        assert_eq!(WindowSize::from_crossterm(size), expected);
     }
 
     #[test]

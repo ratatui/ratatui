@@ -1,35 +1,30 @@
-//! Tracking what the terminal holds while a frame is drawn.
+//! Writing cells to the terminal while tracking what it holds during a draw.
 
 use std::io::{self, Write};
 
-use crossterm::QueueableCommand;
-use crossterm::cursor::MoveTo;
-#[cfg(feature = "underline-color")]
-use crossterm::style::SetUnderlineColor;
-use crossterm::style::{
-    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors,
-    SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
-};
 use ratatui_core::buffer::{Cell, CellWidth};
 use ratatui_core::layout::Position;
 use ratatui_core::style::{Color, Modifier};
 
-use crate::attributes::{ADD_ATTRIBUTES, REMOVE_ATTRIBUTES, matching_attributes};
-use crate::{IntoCrossterm, crossterm};
+use crate::crossterm::cursor::MoveTo;
+#[cfg(feature = "underline-color")]
+use crate::crossterm::style::SetUnderlineColor;
+use crate::crossterm::style::{
+    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors, Print,
+    SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
+};
+use crate::crossterm::{Command, QueueableCommand};
+use crate::{IntoCrossterm, attributes};
 
-/// The modifiers that `NormalIntensity` clears together.
-const INTENSITY: Modifier = Modifier::BOLD.union(Modifier::DIM);
+/// A writer that remembers the cursor position and style it last sent, so it only queues the
+/// commands that change them.
+///
+/// Skipping unchanged cursor moves and style changes keeps the output for a frame small. It
+/// borrows the backend's writer for one draw, and every draw starts from a new `CellWriter`, so
+/// a draw that fails partway through can't leave stale state behind for the next.
+pub struct CellWriter<'a, W> {
+    writer: &'a mut W,
 
-/// What the terminal holds after the cells written so far in a draw.
-///
-/// Each cell sends only the cursor move and style changes that differ from this state, which
-/// keeps the output for a frame small. Every draw starts from a new state, so a draw that fails
-/// partway through can't leave a stale one behind for the next.
-///
-/// The writer is passed to each method rather than held here: holding it measured about 40
-/// instructions per cell slower.
-#[derive(Debug)]
-pub struct TerminalState {
     /// The foreground color of the last cell written.
     fg: Color,
 
@@ -43,69 +38,63 @@ pub struct TerminalState {
     /// The modifiers of the last cell written.
     modifier: Modifier,
 
-    /// Position and width of the last cell written, if the cursor advance it caused is known.
-    last: Option<(Position, u16)>,
+    /// Where the cursor sits after the last cell written, if its advance is known.
+    cursor: Option<Position>,
 }
 
-impl TerminalState {
-    /// Creates the state of a terminal with default colors and no modifiers.
-    pub const fn new() -> Self {
+impl<'a, W: Write> CellWriter<'a, W> {
+    /// Creates a writer over `writer` that assumes default colors and no modifiers.
+    pub const fn new(writer: &'a mut W) -> Self {
         Self {
+            writer,
             fg: Color::Reset,
             bg: Color::Reset,
             #[cfg(feature = "underline-color")]
             underline_color: Color::Reset,
             modifier: Modifier::empty(),
-            last: None,
+            cursor: None,
         }
+    }
+
+    /// Writes `cell` at (x, y), sending only the cursor move and style changes it needs.
+    #[inline]
+    pub fn write_cell(&mut self, x: u16, y: u16, cell: &Cell) -> io::Result<()> {
+        self.move_cursor(x, y)?;
+        self.set_style(cell)?;
+        self.print(cell)?;
+        self.advance_cursor(x, y, cell);
+        Ok(())
     }
 
     /// Moves the cursor to (x, y), unless it is already there because this cell directly follows
     /// the last one on the same row.
     #[inline]
-    pub fn move_cursor<W: Write>(&self, writer: &mut W, x: u16, y: u16) -> io::Result<()> {
-        if !self.cursor_is_at(x, y) {
-            writer.queue(MoveTo(x, y))?;
+    fn move_cursor(&mut self, x: u16, y: u16) -> io::Result<()> {
+        if self.cursor != Some(Position { x, y }) {
+            self.queue(MoveTo(x, y))?;
         }
         Ok(())
     }
 
-    /// Whether the cursor already sits at (x, y) because the last cell printed ends just before
-    /// it on the same row.
-    #[inline]
-    fn cursor_is_at(&self, x: u16, y: u16) -> bool {
-        matches!(self.last, Some((p, w)) if p.x.checked_add(w) == Some(x) && y == p.y)
-    }
-
     /// Brings the terminal's style in line with `cell`, sending only the parts that changed.
     #[inline]
-    pub fn set_style<W: Write>(&mut self, writer: &mut W, cell: &Cell) -> io::Result<()> {
-        self.set_modifier(writer, cell.modifier)?;
-        self.set_colors(writer, cell.fg, cell.bg)?;
+    fn set_style(&mut self, cell: &Cell) -> io::Result<()> {
+        self.set_modifier(cell.modifier)?;
+        self.set_colors(cell.fg, cell.bg)?;
         #[cfg(feature = "underline-color")]
-        self.set_underline_color(writer, cell.underline_color)?;
+        self.set_underline_color(cell.underline_color)?;
         Ok(())
     }
 
     /// Queues only the attributes for modifiers that differ from the last cell, so a cell that
     /// keeps most of its neighbor's style costs a few bytes rather than a full reset.
     #[inline]
-    fn set_modifier<W: Write>(&mut self, writer: &mut W, modifier: Modifier) -> io::Result<()> {
+    fn set_modifier(&mut self, modifier: Modifier) -> io::Result<()> {
         if modifier == self.modifier {
             return Ok(());
         }
-        let removed = self.modifier - modifier;
-        let mut added = modifier - self.modifier;
-        if removed.intersects(INTENSITY) {
-            // NormalIntensity clears both bold and dim, so re-add whichever one is kept.
-            writer.queue(SetAttribute(CrosstermAttribute::NormalIntensity))?;
-            added |= modifier & INTENSITY;
-        }
-        for attribute in matching_attributes(removed, &REMOVE_ATTRIBUTES) {
-            writer.queue(SetAttribute(attribute))?;
-        }
-        for attribute in matching_attributes(added, &ADD_ATTRIBUTES) {
-            writer.queue(SetAttribute(attribute))?;
+        for attribute in attributes::changes(self.modifier, modifier) {
+            self.queue(SetAttribute(attribute))?;
         }
         self.modifier = modifier;
         Ok(())
@@ -115,10 +104,10 @@ impl TerminalState {
     ///
     /// Both go in one command because a cell's colors usually change together.
     #[inline]
-    fn set_colors<W: Write>(&mut self, writer: &mut W, fg: Color, bg: Color) -> io::Result<()> {
+    fn set_colors(&mut self, fg: Color, bg: Color) -> io::Result<()> {
         if fg != self.fg || bg != self.bg {
             let colors = CrosstermColors::new(fg.into_crossterm(), bg.into_crossterm());
-            writer.queue(SetColors(colors))?;
+            self.queue(SetColors(colors))?;
             self.fg = fg;
             self.bg = bg;
         }
@@ -128,37 +117,49 @@ impl TerminalState {
     /// Sets the underline color if it differs from the last cell.
     #[cfg(feature = "underline-color")]
     #[inline]
-    fn set_underline_color<W: Write>(&mut self, writer: &mut W, color: Color) -> io::Result<()> {
+    fn set_underline_color(&mut self, color: Color) -> io::Result<()> {
         if color != self.underline_color {
-            writer.queue(SetUnderlineColor(color.into_crossterm()))?;
+            self.queue(SetUnderlineColor(color.into_crossterm()))?;
             self.underline_color = color;
         }
         Ok(())
     }
 
+    /// Prints the cell's symbol.
+    #[inline]
+    fn print(&mut self, cell: &Cell) -> io::Result<()> {
+        self.queue(Print(cell.symbol()))
+    }
+
     /// Records where the cursor ends up after printing `cell` at (x, y).
     #[inline]
-    pub fn advance_cursor(&mut self, x: u16, y: u16, cell: &Cell) {
+    fn advance_cursor(&mut self, x: u16, y: u16, cell: &Cell) {
         let width = cell.cell_width();
         // A VS16 cluster's terminal cursor advance is not reliably predictable.
         let uncertain_width = width > 1 && cell.symbol().chars().any(|c| c == '\u{FE0F}');
-        self.last = (!uncertain_width).then_some((Position { x, y }, width));
+        self.cursor = if uncertain_width {
+            None
+        } else {
+            x.checked_add(width).map(|x| Position { x, y })
+        };
     }
 
     /// Resets the terminal's colors and modifiers at the end of a draw, so later output isn't
     /// styled by the last cell.
-    #[expect(
-        clippy::unused_self,
-        reason = "taking the state by value ends its use with the draw"
-    )]
-    pub fn reset<W: Write>(self, writer: &mut W) -> io::Result<()> {
+    pub fn reset(mut self) -> io::Result<()> {
         // `SetAttribute(Reset)` alone resets colors too on ANSI terminals, but legacy Windows
         // consoles ignore attributes and only honor the explicit color resets.
-        writer.queue(SetForegroundColor(CrosstermColor::Reset))?;
-        writer.queue(SetBackgroundColor(CrosstermColor::Reset))?;
+        self.queue(SetForegroundColor(CrosstermColor::Reset))?;
+        self.queue(SetBackgroundColor(CrosstermColor::Reset))?;
         #[cfg(feature = "underline-color")]
-        writer.queue(SetUnderlineColor(CrosstermColor::Reset))?;
-        writer.queue(SetAttribute(CrosstermAttribute::Reset))?;
+        self.queue(SetUnderlineColor(CrosstermColor::Reset))?;
+        self.queue(SetAttribute(CrosstermAttribute::Reset))
+    }
+
+    /// Queues `command` on the writer, to be sent with the rest of the frame.
+    #[inline]
+    fn queue(&mut self, command: impl Command) -> io::Result<()> {
+        self.writer.queue(command)?;
         Ok(())
     }
 }
@@ -167,8 +168,6 @@ impl TerminalState {
 mod tests {
     use std::num::NonZeroU16;
 
-    use crossterm::queue;
-    use crossterm::style::Print;
     use ratatui_core::backend::Backend;
     use ratatui_core::buffer::{Buffer, CellDiffOption};
     use ratatui_core::layout::Rect;
@@ -177,6 +176,7 @@ mod tests {
 
     use super::*;
     use crate::CrosstermBackend;
+    use crate::crossterm::queue;
 
     /// Renders `content` and returns the emitted bytes as a lossy string.
     fn draw_to_string(content: &[(u16, u16, &Cell)]) -> String {
@@ -327,36 +327,26 @@ mod tests {
         #[case] expected_attributes: &[CrosstermAttribute],
     ) -> io::Result<()> {
         let mut actual = Vec::new();
-        let mut terminal = TerminalState {
+        let mut writer = CellWriter {
             modifier: from,
-            ..TerminalState::new()
+            ..CellWriter::new(&mut actual)
         };
-        terminal.set_modifier(&mut actual, to)?;
+        writer.set_modifier(to)?;
 
-        let mut expected = Vec::new();
-        for attribute in expected_attributes {
-            queue!(&mut expected, SetAttribute(*attribute))?;
-        }
-
-        assert_eq!(actual, expected);
+        let expected: String = expected_attributes
+            .iter()
+            .map(|attribute| SetAttribute(*attribute).to_string())
+            .collect();
+        assert_eq!(String::from_utf8(actual).unwrap(), expected);
 
         Ok(())
     }
 
-    /// Renders `content` and returns the emitted bytes.
-    fn draw_bytes(content: &[(u16, u16, &Cell)]) -> Vec<u8> {
+    /// The output `CellWriter::reset` writes at the end of every draw.
+    fn reset_output() -> String {
         let mut out = Vec::new();
-        CrosstermBackend::new(&mut out)
-            .draw(content.iter().copied())
-            .unwrap();
-        out
-    }
-
-    /// The bytes `TerminalState::reset` writes at the end of every draw.
-    fn reset_bytes() -> Vec<u8> {
-        let mut out = Vec::new();
-        TerminalState::new().reset(&mut out).unwrap();
-        out
+        CellWriter::new(&mut out).reset().unwrap();
+        String::from_utf8(out).unwrap()
     }
 
     #[test]
@@ -364,7 +354,7 @@ mod tests {
         let mut cell = Cell::new("a");
         cell.set_style(Style::new().fg(Color::Red).bg(Color::Blue));
 
-        let actual = draw_bytes(&[(0, 0, &cell), (1, 0, &cell)]);
+        let actual = draw_to_string(&[(0, 0, &cell), (1, 0, &cell)]);
 
         let mut expected = Vec::new();
         let colors = CrosstermColors::new(CrosstermColor::DarkRed, CrosstermColor::DarkBlue);
@@ -376,8 +366,8 @@ mod tests {
             Print("a")
         )
         .unwrap();
-        expected.extend(reset_bytes());
-        assert_eq!(actual, expected);
+        expected.extend(reset_output().bytes());
+        assert_eq!(actual, String::from_utf8(expected).unwrap());
     }
 
     #[test]
@@ -391,9 +381,9 @@ mod tests {
 
         let mut expected = Vec::new();
         queue!(expected, MoveTo(0, 0), Print("a")).unwrap();
-        expected.extend(reset_bytes());
+        expected.extend(reset_output().bytes());
         queue!(expected, MoveTo(1, 0), Print("a")).unwrap();
-        expected.extend(reset_bytes());
+        expected.extend(reset_output().bytes());
         assert_eq!(out, expected);
     }
 
@@ -403,7 +393,7 @@ mod tests {
         let mut cell = Cell::new("a");
         cell.set_style(Style::new().underline_color(Color::Green));
 
-        let actual = draw_bytes(&[(0, 0, &cell), (1, 0, &cell)]);
+        let actual = draw_to_string(&[(0, 0, &cell), (1, 0, &cell)]);
 
         let mut expected = Vec::new();
         queue!(
@@ -414,8 +404,8 @@ mod tests {
             Print("a")
         )
         .unwrap();
-        expected.extend(reset_bytes());
-        assert_eq!(actual, expected);
+        expected.extend(reset_output().bytes());
+        assert_eq!(actual, String::from_utf8(expected).unwrap());
     }
 
     /// A writer that fails the first write that would take it past `fail_at` bytes, then accepts
@@ -462,7 +452,7 @@ mod tests {
         assert!(failed.is_err());
         let mut expected = Vec::new();
         queue!(expected, MoveTo(1, 0), SetColors(colors), Print("a")).unwrap();
-        expected.extend(reset_bytes());
+        expected.extend(reset_output().bytes());
         assert_eq!(backend.writer().bytes, expected);
     }
 }
