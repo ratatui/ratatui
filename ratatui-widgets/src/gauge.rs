@@ -447,7 +447,7 @@ impl Widget for &LineGauge<'_> {
         let default_label = Line::from(format!("{:3.0}%", ratio * 100.0));
         let label = self.label.as_ref().unwrap_or(&default_label);
         let (col, row) = buf.set_line(gauge_area.left(), gauge_area.top(), label, gauge_area.width);
-        let start = col + 1;
+        let start = col.saturating_add(1);
         if start >= gauge_area.right() {
             return;
         }
@@ -722,5 +722,27 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    #[rstest]
+    #[case::default_label(None, 0.5, " 50%")]
+    #[case::truncated_label(Some("hello"), 0.5, "hell")]
+    #[case::short_label_with_line(Some("ab"), 1.0, "ab ─")]
+    fn render_line_gauge_near_u16_max_does_not_overflow(
+        #[case] label: Option<&str>,
+        #[case] ratio: f64,
+        #[case] expected_row: &str,
+    ) {
+        let area = Rect::new(u16::MAX - 4, 0, 4, 1);
+        let mut buf = Buffer::empty(area);
+        let mut widget = LineGauge::default().ratio(ratio);
+        if let Some(label) = label {
+            widget = widget.label(label);
+        }
+        widget.render(area, &mut buf);
+
+        let mut expected = Buffer::empty(area);
+        expected.set_string(area.x, area.y, expected_row, Style::default());
+        assert_eq!(buf, expected);
     }
 }
