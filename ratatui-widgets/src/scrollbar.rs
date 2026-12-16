@@ -9,7 +9,7 @@
 
 use core::iter;
 
-use ratatui_core::buffer::{Buffer, CellWidth};
+use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Style;
 use ratatui_core::symbols::scrollbar::{DOUBLE_HORIZONTAL, DOUBLE_VERTICAL, Set};
@@ -573,7 +573,7 @@ impl StatefulWidget for Scrollbar<'_> {
             let bar_symbols = self.bar_symbols(area, state);
             for (area, bar) in areas.zip(bar_symbols) {
                 if let Some((symbol, style)) = bar {
-                    buf.set_string(area.x, area.y, symbol, style);
+                    buf.set_stringn(area.x, area.y, symbol, usize::from(area.width), style);
                 }
             }
         }
@@ -696,9 +696,9 @@ impl Scrollbar<'_> {
     /// <═══█████═══════>
     /// ```
     fn track_length_excluding_arrow_heads(&self, area: Rect) -> u16 {
-        let start_len = self.begin_symbol.map_or(0, CellWidth::cell_width);
-        let end_len = self.end_symbol.map_or(0, CellWidth::cell_width);
-        let arrows_len = start_len.saturating_add(end_len);
+        let start_len = u16::from(self.begin_symbol.is_some());
+        let end_len = u16::from(self.end_symbol.is_some());
+        let arrows_len = start_len + end_len;
         if self.orientation.is_vertical() {
             area.height.saturating_sub(arrows_len)
         } else {
@@ -1565,5 +1565,81 @@ mod tests {
              content_length={content_length}, viewport={viewport_content_length}, \
              position={max_position} leaves {end} track cell(s) after the thumb"
         );
+    }
+
+    #[rstest]
+    #[case::vertical_left(
+        ScrollbarOrientation::VerticalLeft,
+        ["<xxxxx", "#xxxxx", "#xxxxx", "-xxxxx", ">xxxxx"]
+    )]
+    #[case::vertical_right(
+        ScrollbarOrientation::VerticalRight,
+        ["xxx<xx", "xxx#xx", "xxx#xx", "xxx-xx", "xxx>xx"]
+    )]
+    fn multi_char_vertical_symbols_stay_within_scrollbar_area(
+        #[case] orientation: ScrollbarOrientation,
+        #[case] expected: [&str; 5],
+    ) {
+        let mut buf = Buffer::with_lines(["xxxxxx"; 5]);
+        let mut state = ScrollbarState::new(5).position(0);
+        Scrollbar::new(orientation)
+            .begin_symbol(Some("<<"))
+            .end_symbol(Some(">>"))
+            .track_symbol(Some("--"))
+            .thumb_symbol("##")
+            .render(Rect::new(0, 0, 4, 5), &mut buf, &mut state);
+        assert_eq!(buf, Buffer::with_lines(expected));
+    }
+
+    #[test]
+    fn multi_char_horizontal_symbols_stay_within_area() {
+        let mut buf = Buffer::with_lines(["xxxxxxxxxx"]);
+        let mut state = ScrollbarState::new(6).position(0);
+        Scrollbar::new(ScrollbarOrientation::HorizontalTop)
+            .begin_symbol(Some("<<"))
+            .end_symbol(Some(">>"))
+            .track_symbol(Some("--"))
+            .thumb_symbol("##")
+            .render(Rect::new(0, 0, 6, 1), &mut buf, &mut state);
+        assert_eq!(buf, Buffer::with_lines(["<##-->xxxx"]));
+    }
+
+    #[test]
+    fn multi_char_horizontal_thumb_without_track_stays_within_area() {
+        let mut buf = Buffer::with_lines(["abcdefghij"]);
+        let mut state = ScrollbarState::new(10).position(9);
+        Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(None)
+            .thumb_symbol("##")
+            .render(Rect::new(0, 0, 5, 1), &mut buf, &mut state);
+        assert_eq!(buf, Buffer::with_lines(["abc##fghij"]));
+    }
+
+    #[test]
+    fn wide_vertical_symbol_does_not_clobber_adjacent_cells() {
+        let mut buf = Buffer::with_lines(["xxxxxx"; 3]);
+        let mut state = ScrollbarState::new(6).position(0);
+        Scrollbar::new(ScrollbarOrientation::VerticalLeft)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("-"))
+            .thumb_symbol("中")
+            .render(Rect::new(0, 0, 1, 3), &mut buf, &mut state);
+        assert_eq!(buf, Buffer::with_lines(["xxxxxx", "-xxxxx", "-xxxxx"]));
+    }
+
+    #[test]
+    fn wide_horizontal_symbol_does_not_clobber_adjacent_cells() {
+        let mut buf = Buffer::with_lines(["xxxxxx"]);
+        let mut state = ScrollbarState::new(8).position(7);
+        Scrollbar::new(ScrollbarOrientation::HorizontalTop)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("-"))
+            .thumb_symbol("中")
+            .render(Rect::new(0, 0, 4, 1), &mut buf, &mut state);
+        assert_eq!(buf, Buffer::with_lines(["---xxx"]));
     }
 }
