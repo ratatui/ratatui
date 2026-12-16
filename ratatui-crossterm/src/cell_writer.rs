@@ -79,7 +79,9 @@ impl<'a, W: Write> CellWriter<'a, W> {
     /// Brings the terminal's style in line with `cell`, sending only the parts that changed.
     #[inline]
     fn set_style(&mut self, cell: &Cell) -> io::Result<()> {
-        self.set_modifier(cell.modifier)?;
+        if cell.modifier != self.modifier {
+            self.set_modifier(cell.modifier)?;
+        }
         self.set_colors(cell.fg, cell.bg)?;
         #[cfg(feature = "underline-color")]
         self.set_underline_color(cell.underline_color)?;
@@ -88,11 +90,11 @@ impl<'a, W: Write> CellWriter<'a, W> {
 
     /// Queues only the attributes for modifiers that differ from the last cell, so a cell that
     /// keeps most of its neighbor's style costs a few bytes rather than a full reset.
-    #[inline]
+    ///
+    /// Never inlined, as most cells keep the same modifiers and inlining this into the draw loop
+    /// makes every cell slower.
+    #[inline(never)]
     fn set_modifier(&mut self, modifier: Modifier) -> io::Result<()> {
-        if modifier == self.modifier {
-            return Ok(());
-        }
         for attribute in attributes::changes(self.modifier, modifier) {
             self.queue(SetAttribute(attribute))?;
         }
