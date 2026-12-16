@@ -79,7 +79,9 @@ impl<'a, W: Write> CellWriter<'a, W> {
     /// Brings the terminal's style in line with `cell`, sending only the parts that changed.
     #[inline]
     fn set_style(&mut self, cell: &Cell) -> io::Result<()> {
-        self.set_modifier(cell.modifier)?;
+        if cell.modifier != self.modifier {
+            self.set_modifier(cell.modifier)?;
+        }
         self.set_colors(cell.fg, cell.bg)?;
         #[cfg(feature = "underline-color")]
         self.set_underline_color(cell.underline_color)?;
@@ -88,11 +90,11 @@ impl<'a, W: Write> CellWriter<'a, W> {
 
     /// Queues only the attributes for modifiers that differ from the last cell, so a cell that
     /// keeps most of its neighbor's style costs a few bytes rather than a full reset.
-    #[inline]
+    ///
+    /// Never inlined, as most cells keep the same modifiers and inlining this into the draw loop
+    /// makes every cell slower.
+    #[inline(never)]
     fn set_modifier(&mut self, modifier: Modifier) -> io::Result<()> {
-        if modifier == self.modifier {
-            return Ok(());
-        }
         for attribute in attributes::changes(self.modifier, modifier) {
             self.queue(SetAttribute(attribute))?;
         }
@@ -100,13 +102,19 @@ impl<'a, W: Write> CellWriter<'a, W> {
         Ok(())
     }
 
-    /// Sets the foreground and background colors if either differs from the last cell.
+    /// Sends whichever of the foreground and background colors differ from the last cell, in one
+    /// command when both do.
     ///
-    /// Both go in one command because a cell's colors usually change together.
+    /// Text often changes foreground on an unchanged background (e.g. syntax highlighting), where
+    /// resending both makes drawing slower and the output about 50% larger.
     #[inline]
     fn set_colors(&mut self, fg: Color, bg: Color) -> io::Result<()> {
         if fg != self.fg || bg != self.bg {
-            let colors = CrosstermColors::new(fg.into_crossterm(), bg.into_crossterm());
+            // `None` leaves that color as it is.
+            let colors = CrosstermColors {
+                foreground: (fg != self.fg).then(|| fg.into_crossterm()),
+                background: (bg != self.bg).then(|| bg.into_crossterm()),
+            };
             self.queue(SetColors(colors))?;
             self.fg = fg;
             self.bg = bg;
@@ -368,6 +376,30 @@ mod tests {
         .unwrap();
         expected.extend(reset_output().bytes());
         assert_eq!(actual, String::from_utf8(expected).unwrap());
+    }
+
+    #[rstest]
+    #[case::neither(Color::Red, Color::Blue, "")]
+    #[case::foreground(Color::Green, Color::Blue, "\x1b[38;5;2m")]
+    #[case::background(Color::Red, Color::Yellow, "\x1b[48;5;3m")]
+    #[case::both(Color::Green, Color::Yellow, "\x1b[38;5;2;48;5;3m")]
+    #[case::foreground_reset(Color::Reset, Color::Blue, "\x1b[39m")]
+    #[case::background_reset(Color::Red, Color::Reset, "\x1b[49m")]
+    fn draw_sends_only_changed_colors(
+        #[case] fg: Color,
+        #[case] bg: Color,
+        #[case] expected: &str,
+    ) {
+        let mut a = Cell::new("a");
+        a.set_fg(Color::Red).set_bg(Color::Blue);
+        let mut b = Cell::new("b");
+        b.set_fg(fg).set_bg(bg);
+
+        let output = draw_to_string(&[(0, 0, &a), (1, 0, &b)]);
+
+        let (_, after_a) = output.split_once('a').unwrap();
+        let (between, _) = after_a.split_once('b').unwrap();
+        assert_eq!(between, expected);
     }
 
     #[test]
