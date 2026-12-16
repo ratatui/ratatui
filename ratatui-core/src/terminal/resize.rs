@@ -97,6 +97,16 @@ impl<B: Backend> Terminal<B> {
         self.buffers[1 - self.current].resize(area);
         self.viewport_area = area;
     }
+
+    /// Shifts the viewport's vertical origin while keeping buffer cell contents in place.
+    ///
+    /// Used by [`Terminal::insert_before`] after scrolling the viewport down on the backend so the
+    /// back buffer continues to match the shifted screen contents without triggering a redraw.
+    pub(crate) const fn translate_viewport_y(&mut self, y: u16) {
+        self.buffers[self.current].area.y = y;
+        self.buffers[1 - self.current].area.y = y;
+        self.viewport_area.y = y;
+    }
 }
 
 #[cfg(test)]
