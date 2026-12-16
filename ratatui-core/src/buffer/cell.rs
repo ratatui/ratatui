@@ -258,7 +258,12 @@ impl PartialEq for Cell {
     /// regardless of how they were created
     fn eq(&self, other: &Self) -> bool {
         // Treat None and Some(" ") as equal
-        let symbols_eq = self.symbol() == other.symbol();
+        let (this, that) = (self.symbol().as_bytes(), other.symbol().as_bytes());
+        // Most symbols are a single byte, which is cheaper to compare directly than as a slice.
+        let symbols_eq = match (this, that) {
+            ([this], [that]) => this == that,
+            _ => this == that,
+        };
 
         #[cfg(feature = "underline-color")]
         let underline_color_eq = self.underline_color == other.underline_color;
@@ -533,5 +538,13 @@ mod tests {
         let cell1 = Cell::new("あ");
         let cell2 = Cell::new("い");
         assert_ne!(cell1, cell2);
+    }
+
+    #[test]
+    fn cell_eq_single_byte_symbols() {
+        assert_eq!(Cell::new("a"), Cell::new("a"));
+        assert_ne!(Cell::new("a"), Cell::new("b"));
+        assert_ne!(Cell::new("a"), Cell::new("ab"));
+        assert_eq!(Cell::EMPTY, Cell::new(" "));
     }
 }
