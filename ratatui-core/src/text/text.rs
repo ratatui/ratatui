@@ -1,5 +1,6 @@
 #![warn(missing_docs)]
 use alloc::borrow::{Cow, ToOwned};
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -11,7 +12,7 @@ use crate::buffer::Buffer;
 use crate::layout::{Alignment, Rect};
 use crate::style::{Style, Styled};
 use crate::text::line::into_single_line;
-use crate::text::{Line, Span};
+use crate::text::{Line, Overflow, Span};
 use crate::widgets::Widget;
 
 /// A string split over one or more lines.
@@ -55,6 +56,7 @@ use crate::widgets::Widget;
 /// - [`Text::left_aligned`] sets the alignment to [`Alignment::Left`].
 /// - [`Text::centered`] sets the alignment to [`Alignment::Center`].
 /// - [`Text::right_aligned`] sets the alignment to [`Alignment::Right`].
+/// - [`Text::overflow`] sets what each line shows where it is cut off.
 ///
 /// # Iteration Methods
 ///
@@ -153,6 +155,21 @@ use crate::widgets::Widget;
 /// .centered();
 /// ```
 ///
+/// ## Truncating Text
+/// Lines that are wider than the area are cut off. [`Text::overflow`] sets an [`Overflow`] marker
+/// such as `…` to draw where each line is cut off. Lines can override it with [`Line::overflow`].
+///
+/// ```rust
+/// use ratatui_core::text::{Line, Overflow, Text};
+///
+/// let text = Text::from("The first line\nThe second line").overflow(Overflow::Ellipsis);
+/// let text = Text::from(vec![
+///     Line::from("The first line"),
+///     Line::from("The second line").overflow(Overflow::Clip),
+/// ])
+/// .overflow(Overflow::Ellipsis);
+/// ```
+///
 /// ## Rendering Text
 /// `Text` implements the [`Widget`] trait, which means it can be rendered to a [`Buffer`] or to a
 /// `Frame`.
@@ -210,6 +227,9 @@ pub struct Text<'a> {
     pub style: Style,
     /// The lines that make up this piece of text.
     pub lines: Vec<Line<'a>>,
+    /// What each line shows where it is cut off, unless the line sets its own overflow. `None`
+    /// means [`Overflow::Clip`], and the box keeps text that doesn't set an overflow small.
+    overflow: Option<Box<Overflow<'a>>>,
 }
 
 impl fmt::Debug for Text<'_> {
@@ -229,6 +249,9 @@ impl fmt::Debug for Text<'_> {
             Some(Alignment::Center) => f.write_str(".centered()")?,
             Some(Alignment::Right) => f.write_str(".right_aligned()")?,
             _ => (),
+        }
+        if let Some(overflow) = &self.overflow {
+            write!(f, ".overflow(Overflow::{overflow:?})")?;
         }
         Ok(())
     }
@@ -524,6 +547,39 @@ impl<'a> Text<'a> {
         self.alignment(Alignment::Right)
     }
 
+    /// Sets what each line of this text shows where it is cut off because it is wider than the
+    /// area.
+    ///
+    /// Defaults to [`Overflow::Clip`]. A line that sets its own overflow with [`Line::overflow`]
+    /// keeps it. See [`Overflow`] for the available markers and how they are styled.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use ratatui_core::buffer::Buffer;
+    /// use ratatui_core::layout::Rect;
+    /// use ratatui_core::text::{Line, Overflow, Text};
+    /// use ratatui_core::widgets::Widget;
+    ///
+    /// let text = Text::from(vec![
+    ///     Line::from("Hello world!"),
+    ///     Line::from("Hello world!").right_aligned(),
+    ///     Line::from("Hello world!").overflow(Overflow::Clip),
+    /// ])
+    /// .overflow(Overflow::Ellipsis);
+    /// let mut buf = Buffer::empty(Rect::new(0, 0, 8, 3));
+    /// text.render(buf.area, &mut buf);
+    /// assert_eq!(
+    ///     buf,
+    ///     Buffer::with_lines(["Hello w…", "… world!", "Hello wo"])
+    /// );
+    /// ```
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub fn overflow(self, overflow: Overflow<'a>) -> Self {
+        let overflow = (overflow != Overflow::Clip).then(|| Box::new(overflow));
+        Self { overflow, ..self }
+    }
+
     /// Returns an iterator over the lines of the text.
     pub fn iter(&self) -> core::slice::Iter<'_, Line<'a>> {
         self.lines.iter()
@@ -581,8 +637,8 @@ impl<'a> Text<'a> {
     ///
     /// Use this when text needs to outlive the data it borrows from, for example to store styled
     /// text in your app state without adding a lifetime parameter, or to send it to another
-    /// thread. Each line is converted with [`Line::into_owned`]. The style and alignment of the
-    /// text, and of each line and span, are kept.
+    /// thread. Each line is converted with [`Line::into_owned`]. The style, alignment, and
+    /// overflow of the text and of each line, and the style of each span, are kept.
     ///
     /// [`Clone`] does not do this: a cloned `Text<'a>` still borrows its content and keeps the
     /// `'a` lifetime.
@@ -615,6 +671,9 @@ impl<'a> Text<'a> {
             alignment: self.alignment,
             style: self.style,
             lines: self.lines.into_iter().map(Line::into_owned).collect(),
+            overflow: self
+                .overflow
+                .map(|overflow| Box::new(overflow.into_owned())),
         }
     }
 }
@@ -730,10 +789,10 @@ where
 
 /// Creates a `Text` that borrows its content from another `Text`.
 ///
-/// The new text keeps the style and alignment of the original text and of each of its lines. It
-/// allocates new `Vec`s for the lines and spans, but each span borrows its content from the
-/// original, so no string data is copied. This is cheaper than [`Clone::clone`] when the original
-/// text owns its span strings.
+/// The new text keeps the style, alignment, and overflow of the original text and of each of its
+/// lines. It allocates new `Vec`s for the lines and spans, but each span borrows its content from
+/// the original, so no string data is copied. This is cheaper than [`Clone::clone`] when the
+/// original text owns its span strings.
 ///
 /// This is useful when an app stores a `Text` and renders it every frame with a widget that takes
 /// `impl Into<Text>`, such as `Paragraph::new(&stored_text)`.
@@ -764,6 +823,10 @@ impl<'b, 'a: 'b> From<&'b Text<'a>> for Text<'b> {
             alignment: text.alignment,
             style: text.style,
             lines: text.lines.iter().map(Line::from).collect(),
+            overflow: text
+                .overflow
+                .as_deref()
+                .map(|overflow| Box::new(overflow.into())),
         }
     }
 }
@@ -792,7 +855,7 @@ impl<'a> core::ops::Add<Line<'a>> for Text<'a> {
 
 /// Adds two `Text` together.
 ///
-/// This ignores the style and alignment of the second `Text`.
+/// This ignores the style, alignment, and overflow of the second `Text`.
 impl core::ops::Add<Self> for Text<'_> {
     type Output = Self;
 
@@ -804,7 +867,7 @@ impl core::ops::Add<Self> for Text<'_> {
 
 /// Adds two `Text` together.
 ///
-/// This ignores the style and alignment of the second `Text`.
+/// This ignores the style, alignment, and overflow of the second `Text`.
 impl core::ops::AddAssign for Text<'_> {
     fn add_assign(&mut self, rhs: Self) {
         self.lines.extend(rhs.lines);
@@ -873,7 +936,8 @@ impl Widget for &Text<'_> {
         let area = area.intersection(buf.area);
         buf.set_style(area, self.style);
         for (line, line_area) in self.iter().zip(area.rows()) {
-            line.render_with_alignment(line_area, buf, self.alignment);
+            let overflow = self.overflow.as_deref().unwrap_or(&Overflow::Clip);
+            line.render_with_alignment(line_area, buf, self.alignment, overflow);
         }
     }
 }
@@ -1135,6 +1199,7 @@ mod tests {
                 lines: vec![Line::raw("Red"), Line::raw("Blue").blue()],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             }
         );
     }
@@ -1147,6 +1212,7 @@ mod tests {
                 lines: vec![Line::raw("Red"), Line::raw("Blue")],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             }
         );
     }
@@ -1161,6 +1227,7 @@ mod tests {
                 lines: vec![Line::raw("Red"), Line::raw("Blue")],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             }
         );
     }
@@ -1175,6 +1242,7 @@ mod tests {
                 lines: vec![Line::raw("Red"), Line::raw("Blue").blue()],
                 style: Style::new().red(),
                 alignment: None,
+                overflow: None,
             }
         );
     }
@@ -1375,6 +1443,43 @@ mod tests {
     }
 
     #[test]
+    fn overflow() {
+        assert_eq!(Text::from("Hello").overflow, None);
+        assert_eq!(
+            Text::from("Hello").overflow(Overflow::Clip),
+            Text::from("Hello")
+        );
+        let text = Text::from("Hello").overflow(Overflow::Ellipsis);
+        assert_eq!(text.overflow.as_deref(), Some(&Overflow::Ellipsis));
+    }
+
+    #[test]
+    fn into_owned_keeps_overflow() {
+        let marker = String::from(">");
+        let text = Text::from("Hello").overflow(Overflow::Custom(marker.as_str().red()));
+
+        let owned: Text<'static> = text.into_owned();
+        drop(marker);
+
+        assert_eq!(
+            owned.overflow.as_deref(),
+            Some(&Overflow::Custom(">".red()))
+        );
+    }
+
+    #[test]
+    fn from_ref_text_borrows_overflow() {
+        let stored =
+            Text::from("Hello").overflow(Overflow::Custom(Span::raw(String::from(">")).red()));
+        let text = Text::from(&stored);
+        assert_eq!(text, stored);
+        assert!(matches!(
+            text.overflow.as_deref(),
+            Some(Overflow::Custom(marker)) if matches!(marker.content, Cow::Borrowed(_))
+        ));
+    }
+
+    #[test]
     fn into_owned_reuses_owned_content() {
         let content = String::from("hello");
         let ptr = content.as_ptr();
@@ -1563,6 +1668,39 @@ mod tests {
             expected.set_style(Rect::new(0, 0, 3, 1), Style::new().bg(Color::Blue));
             assert_eq!(buf, expected);
         }
+
+        #[test]
+        fn render_overflow_applies_to_lines_without_their_own() {
+            let text = Text::from(vec![
+                Line::from("Hello world!"),
+                Line::from("Hello world!").overflow(Overflow::Clip),
+                Line::from("Hello world!").left_aligned(),
+                Line::from("Hello world!").overflow(Overflow::Custom(">".into())),
+                Line::from("Hi"),
+            ])
+            .right_aligned()
+            .overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 5));
+            text.render(buf.area, &mut buf);
+            assert_eq!(
+                buf,
+                Buffer::with_lines(["… world!", "o world!", "Hello w…", "> world!", "      Hi"])
+            );
+        }
+
+        #[test]
+        fn render_overflow_marker_keeps_text_and_line_styles() {
+            let line = Line::from(vec!["Hello ".blue(), "world!".green()]).italic();
+            let text = Text::from(line).on_black().overflow(Overflow::Ellipsis);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+            text.render(buf.area, &mut buf);
+
+            let mut expected = Buffer::with_lines(["Hello w…"]);
+            expected.set_style(expected.area, Style::new().on_black().italic());
+            expected.set_style(Rect::new(0, 0, 6, 1), Style::new().blue());
+            expected.set_style(Rect::new(6, 0, 2, 1), Style::new().green());
+            assert_eq!(buf, expected);
+        }
     }
 
     mod iterators {
@@ -1684,6 +1822,14 @@ mod tests {
             Line::from("How are you?")
         ]),
         r#"Text::from_iter([Line::from("Hello, world!"), Line::from("How are you?")])"#
+    )]
+    #[case::overflow(
+        Text::from("Hello, world!").centered().overflow(Overflow::Ellipsis),
+        r#"Text::from(Line::from("Hello, world!")).centered().overflow(Overflow::Ellipsis)"#
+    )]
+    #[case::line_overflow(
+        Text::from(Line::from("Hello, world!").overflow(Overflow::Clip)),
+        r#"Text::from(Line::from("Hello, world!").overflow(Overflow::Clip))"#
     )]
     fn debug(#[case] text: Text, #[case] expected: &str) {
         assert_eq!(format!("{text:?}"), expected);

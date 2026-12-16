@@ -1199,6 +1199,7 @@ mod tests {
     use itertools::iproduct;
     use ratatui_core::layout::Offset;
     use ratatui_core::style::{Color, Modifier, Stylize};
+    use ratatui_core::text::Overflow;
     use rstest::rstest;
     use strum::ParseError;
 
@@ -1562,6 +1563,18 @@ mod tests {
             .title("test")
             .render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines(["    ", "test"]));
+    }
+
+    #[test]
+    fn render_title_overflow() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
+        Block::bordered()
+            .title(Line::from("Overflowing title").overflow(Overflow::Ellipsis))
+            .render(buffer.area, &mut buffer);
+        assert_eq!(
+            buffer,
+            Buffer::with_lines(["┌Overflowi…┐", "│          │", "└──────────┘"])
+        );
     }
 
     #[test]
