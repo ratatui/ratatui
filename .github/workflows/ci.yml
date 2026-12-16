@@ -55,6 +55,18 @@ jobs:
           persist-credentials: false
       - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
 
+  # Check the shell scripts used by the workflows.
+  # See <https://www.shellcheck.net/>
+  lint-shell:
+    name: Check Shell Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # shellcheck is preinstalled on the GitHub-hosted Ubuntu runners.
+      - run: shellcheck --version && shellcheck .github/scripts/*.sh
+
   # Check for any unused dependencies in the codebase.
   # See <https://github.com/bnjbvr/cargo-machete/>
   cargo-machete:
@@ -375,6 +387,7 @@ jobs:
     needs:
       - lint-formatting
       - lint-typos
+      - lint-shell
       - cargo-machete
       - cargo-udeps
       - lint-clippy
