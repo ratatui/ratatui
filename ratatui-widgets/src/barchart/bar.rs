@@ -1,3 +1,4 @@
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 
 use ratatui_core::buffer::{Buffer, CellWidth};
@@ -193,6 +194,12 @@ impl<'a> Bar<'a> {
         self
     }
 
+    fn value_text(&self) -> Cow<'_, str> {
+        self.text_value
+            .as_deref()
+            .map_or_else(|| Cow::Owned(self.value.to_string()), Cow::Borrowed)
+    }
+
     /// Render the value of the bar.
     ///
     /// [`text_value`](Bar::text_value) is used if set, otherwise the value is converted to string.
@@ -207,8 +214,7 @@ impl<'a> Bar<'a> {
         default_value_style: Style,
         bar_style: Style,
     ) {
-        let value = self.value.to_string();
-        let text = self.text_value.as_ref().unwrap_or(&value);
+        let text = self.value_text();
 
         if text.is_empty() {
             return;
@@ -217,7 +223,7 @@ impl<'a> Bar<'a> {
         let style = default_value_style.patch(self.value_style);
         // Since the value may be longer than the bar itself, we need to use 2 different styles
         // while rendering. Render the first part with the default value style
-        buf.set_stringn(area.x, area.y, text, bar_length, style);
+        buf.set_stringn(area.x, area.y, text.as_ref(), bar_length, style);
 
         // Match `Buffer::set_stringn`: measure whole graphemes in terminal cells and skip controls.
         let mut used_width = 0usize;
@@ -262,8 +268,7 @@ impl<'a> Bar<'a> {
     ) {
         if self.value != 0 {
             const TICKS_PER_LINE: u64 = 8;
-            let value = self.value.to_string();
-            let value_label = self.text_value.as_ref().unwrap_or(&value);
+            let value_label = self.value_text();
             let width = value_label.width() as u16;
             // if we have enough space or the ticks are greater equal than 1 cell (8)
             // then print the value
@@ -271,7 +276,7 @@ impl<'a> Bar<'a> {
                 buf.set_string(
                     x + (max_width.saturating_sub(width) >> 1),
                     y,
-                    value_label,
+                    value_label.as_ref(),
                     default_value_style.patch(self.value_style),
                 );
             }
