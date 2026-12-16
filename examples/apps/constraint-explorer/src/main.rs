@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-
 /// A Ratatui example that demonstrates how different layout constraints and flex modes work.
 ///
 /// It compares how each flex mode distributes space and supports swapping constraints, adding
@@ -10,6 +9,8 @@ use std::cmp::Ordering;
 /// release.
 ///
 /// [`latest`]: https://github.com/ratatui/ratatui/tree/latest
+use std::sync::LazyLock;
+
 use color_eyre::Result;
 use crossterm::event::{self, KeyCode};
 use itertools::Itertools;
@@ -17,12 +18,15 @@ use ratatui::DefaultTerminal;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Constraint::{self, Fill, Length, Max, Min, Percentage, Ratio};
 use ratatui::layout::{Flex, Layout, Rect};
-use ratatui::style::palette::tailwind::{BLUE, SKY, SLATE, STONE};
+use ratatui::style::palette::tailwind;
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::symbols::{self, line};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 use strum::{Display, EnumIter, FromRepr};
+
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -261,20 +265,16 @@ impl Widget for &App {
 
 // App rendering
 impl App {
-    const HEADER_COLOR: Color = SLATE.c200;
-    const TEXT_COLOR: Color = SLATE.c400;
-    const AXIS_COLOR: Color = SLATE.c500;
-
     fn header() -> impl Widget {
         let text = "Constraint Explorer";
-        text.bold().fg(Self::HEADER_COLOR).into_centered_line()
+        text.bold().fg(THEME.header).into_centered_line()
     }
 
     fn instructions() -> impl Widget {
         let text =
             "◄ ►: select, ▲ ▼: edit, 1-6: swap, a: add, x: delete, q/Esc: quit, +/-: spacing";
         Paragraph::new(text)
-            .fg(Self::TEXT_COLOR)
+            .fg(THEME.text)
             .centered()
             .wrap(Wrap { trim: false })
     }
@@ -295,7 +295,7 @@ impl App {
                 .enumerate()
                 .map(|(i, name)| {
                     format!("  {i}: {name}  ", i = i + 1)
-                        .fg(SLATE.c200)
+                        .fg(THEME.header)
                         .bg(name.color())
                 })
                 .intersperse(Span::from(" "))
@@ -319,7 +319,7 @@ impl App {
         };
         let bar_width = width.saturating_sub(2) as usize; // we want to `<` and `>` at the ends
         let width_bar = format!("<{label:-^bar_width$}>");
-        Paragraph::new(width_bar).fg(Self::AXIS_COLOR).centered()
+        Paragraph::new(width_bar).fg(THEME.axis).centered()
     }
 
     fn render_layout_blocks(&self, area: Rect, buf: &mut Buffer) {
@@ -394,8 +394,6 @@ impl Widget for ConstraintBlock {
 }
 
 impl ConstraintBlock {
-    const TEXT_COLOR: Color = SLATE.c200;
-
     const fn new(constraint: Constraint, selected: bool, legend: bool) -> Self {
         Self {
             constraint,
@@ -428,7 +426,7 @@ impl ConstraintBlock {
             main_color
         };
         Block::new()
-            .fg(Self::TEXT_COLOR)
+            .fg(THEME.header)
             .bg(selected_color)
             .render(area, buf);
     }
@@ -464,11 +462,11 @@ impl ConstraintBlock {
         let block = Block::bordered()
             .border_set(symbols::border::QUADRANT_OUTSIDE)
             .border_style(Style::reset().fg(color).reversed())
-            .fg(Self::TEXT_COLOR)
+            .fg(THEME.header)
             .bg(color);
         Paragraph::new(label)
             .centered()
-            .fg(Self::TEXT_COLOR)
+            .fg(THEME.header)
             .bg(color)
             .block(block)
             .render(area, buf);
@@ -498,9 +496,6 @@ impl Widget for SpacerBlock {
 }
 
 impl SpacerBlock {
-    const TEXT_COLOR: Color = SLATE.c500;
-    const BORDER_COLOR: Color = SLATE.c600;
-
     /// A block with a corner borders
     fn block() -> impl Widget {
         let corners_only = symbols::border::Set {
@@ -515,7 +510,7 @@ impl SpacerBlock {
         };
         Block::bordered()
             .border_set(corners_only)
-            .border_style(Self::BORDER_COLOR)
+            .border_style(THEME.spacer_border)
     }
 
     /// A vertical line used if there is not enough space to render the block
@@ -526,13 +521,13 @@ impl SpacerBlock {
             Line::from("│"),
             Line::from(""),
         ]))
-        .style(Self::BORDER_COLOR)
+        .style(THEME.spacer_border)
     }
 
     /// A label that says "Spacer" if there is enough space
     fn spacer_label(width: u16) -> impl Widget {
         let label = if width >= 6 { "Spacer" } else { "" };
-        label.fg(Self::TEXT_COLOR).into_centered_line()
+        label.fg(THEME.axis).into_centered_line()
     }
 
     /// A label that says "8 px" if there is enough space
@@ -546,7 +541,7 @@ impl SpacerBlock {
         } else {
             String::new()
         };
-        Line::styled(label, Self::TEXT_COLOR).centered()
+        Line::styled(label, THEME.axis).centered()
     }
 
     fn render_2px(area: Rect, buf: &mut Buffer) {
@@ -584,25 +579,98 @@ impl SpacerBlock {
 }
 
 impl ConstraintName {
-    const fn color(self) -> Color {
+    fn color(self) -> Color {
         match self {
-            Self::Length => SLATE.c700,
-            Self::Percentage => SLATE.c800,
-            Self::Ratio => SLATE.c900,
-            Self::Fill => SLATE.c950,
-            Self::Min => BLUE.c800,
-            Self::Max => BLUE.c900,
+            Self::Length => THEME.length,
+            Self::Percentage => THEME.percentage,
+            Self::Ratio => THEME.ratio,
+            Self::Fill => THEME.fill,
+            Self::Min => THEME.min,
+            Self::Max => THEME.max,
         }
     }
 
-    const fn lighter_color(self) -> Color {
+    fn lighter_color(self) -> Color {
         match self {
-            Self::Length => STONE.c500,
-            Self::Percentage => STONE.c600,
-            Self::Ratio => STONE.c700,
-            Self::Fill => STONE.c800,
-            Self::Min => SKY.c600,
-            Self::Max => SKY.c700,
+            Self::Length => THEME.length_light,
+            Self::Percentage => THEME.percentage_light,
+            Self::Ratio => THEME.ratio_light,
+            Self::Fill => THEME.fill_light,
+            Self::Min => THEME.min_light,
+            Self::Max => THEME.max_light,
         }
     }
+}
+
+struct Theme {
+    header: Color,
+    text: Color,
+    axis: Color,
+    spacer_border: Color,
+    length: Color,
+    percentage: Color,
+    ratio: Color,
+    fill: Color,
+    min: Color,
+    max: Color,
+    length_light: Color,
+    percentage_light: Color,
+    ratio_light: Color,
+    fill_light: Color,
+    min_light: Color,
+    max_light: Color,
+}
+
+impl Theme {
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
+        }
+    }
+
+    /// RGB colors from the Tailwind palette.
+    const TRUE_COLOR: Self = Self {
+        header: tailwind::SLATE.c200,
+        text: tailwind::SLATE.c400,
+        axis: tailwind::SLATE.c500,
+        spacer_border: tailwind::SLATE.c600,
+        length: tailwind::SLATE.c700,
+        percentage: tailwind::SLATE.c800,
+        ratio: tailwind::SLATE.c900,
+        fill: tailwind::SLATE.c950,
+        min: tailwind::BLUE.c800,
+        max: tailwind::BLUE.c900,
+        length_light: tailwind::STONE.c500,
+        percentage_light: tailwind::STONE.c600,
+        ratio_light: tailwind::STONE.c700,
+        fill_light: tailwind::STONE.c800,
+        min_light: tailwind::SKY.c600,
+        max_light: tailwind::SKY.c700,
+    };
+
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        header: Color::Indexed(252),
+        text: Color::Indexed(247),
+        axis: Color::Indexed(243),
+        spacer_border: Color::Indexed(240),
+        length: Color::Indexed(239),
+        percentage: Color::Indexed(237),
+        ratio: Color::Indexed(235),
+        fill: Color::Indexed(233),
+        min: Color::Indexed(25),
+        max: Color::Indexed(24),
+        length_light: Color::Indexed(243),
+        percentage_light: Color::Indexed(241),
+        ratio_light: Color::Indexed(240),
+        fill_light: Color::Indexed(238),
+        min_light: Color::Indexed(32),
+        max_light: Color::Indexed(31),
+    };
 }

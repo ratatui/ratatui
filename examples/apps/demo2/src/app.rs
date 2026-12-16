@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Tabs, Widget};
 use ratatui::{DefaultTerminal, Frame};
 use strum::{Display, EnumIter, FromRepr, IntoEnumIterator};
 
+use crate::colors::adapt_colors;
 use crate::tabs::{AboutTab, EmailTab, RecipeTab, TracerouteTab, WeatherTab};
 use crate::{THEME, destroy};
 
@@ -66,6 +67,7 @@ impl App {
         if self.mode == Mode::Destroy {
             destroy::destroy(frame);
         }
+        adapt_colors(frame.buffer_mut());
     }
 
     /// Handle events from the terminal.

@@ -86,6 +86,6 @@ fn render_styled_month(frame: &mut Frame, area: Rect) {
         .show_surrounding(Modifier::DIM)
         .show_month_header(Modifier::BOLD)
         .show_weekdays_header(Style::default().bold().green())
-        .default_style(Style::default().bold().bg(Color::Rgb(50, 50, 50)));
+        .default_style(Style::default().bold().bg(Color::Indexed(236)));
     frame.render_widget(monthly, area);
 }

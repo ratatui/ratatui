@@ -30,6 +30,7 @@ rust-version = "1.88.0"
 
 [workspace.dependencies]
 anstyle = "1.0.3"
+anstyle-lossy = "1.1"
 bitflags = "2.11"
 chrono = { version = "0.4.41", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
@@ -38,6 +39,7 @@ compact_str = { version = "0.10", default-features = false }
 criterion = { version = "0.8", features = ["html_reports"] }
 critical-section = "1.2"
 crossterm = "0.29"
+detect-terminal = "0.2"
 document-features = "0.2.11"
 fakeit = "1"
 hashbrown = "0.17"
@@ -128,3 +130,8 @@ use_self = "warn"
 [profile.bench]
 codegen-units = 1
 lto = true
+
+# The demo2 example searches for the nearest indexed colors each frame, which is slow without
+# optimizations.
+[profile.dev.package.anstyle-lossy]
+opt-level = 3

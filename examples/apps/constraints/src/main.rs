@@ -26,10 +26,8 @@ const SPACER_HEIGHT: u16 = 0;
 const ILLUSTRATION_HEIGHT: u16 = 4;
 const EXAMPLE_HEIGHT: u16 = ILLUSTRATION_HEIGHT + SPACER_HEIGHT;
 
-// Colors are resolved once at startup. On terminals that don't support 24-bit color
-// (e.g. Apple Terminal.app before build 465) the truecolor tailwind palette looks bad,
-// so we fall back to indexed colors. See issue #1972.
-static THEME: LazyLock<Theme> = LazyLock::new(Theme::new);
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -384,7 +382,7 @@ impl Example {
     }
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+/// Colors for each constraint, in the order the layout prioritizes them, and for the tab text.
 struct Theme {
     min: Color,
     max: Color,
@@ -396,119 +394,37 @@ struct Theme {
 }
 
 impl Theme {
-    fn new() -> Self {
-        let term_program = std::env::var("TERM_PROGRAM").ok();
-        let term_program_version = std::env::var("TERM_PROGRAM_VERSION").ok();
-        let is_true_color =
-            Self::supports_true_color(term_program.as_deref(), term_program_version.as_deref());
-        Self::from_true_color(is_true_color)
-    }
-
-    // Builds the theme for a terminal that either does or does not support 24-bit color.
-    fn from_true_color(is_true_color: bool) -> Self {
-        use tailwind::{BLUE, SLATE};
-
-        let color = |true_color, indexed_color| {
-            if is_true_color {
-                true_color
-            } else {
-                indexed_color
-            }
-        };
-
-        Self {
-            min: color(BLUE.c900, Color::Indexed(24)),
-            max: color(BLUE.c800, Color::Indexed(25)),
-            length: color(SLATE.c700, Color::Indexed(67)),
-            percentage: color(SLATE.c800, Color::Indexed(18)),
-            ratio: color(SLATE.c900, Color::Indexed(17)),
-            fill: color(SLATE.c950, Color::Indexed(16)),
-            tab_fg: color(SLATE.c200, Color::Indexed(252)),
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
         }
     }
 
-    // Checks whether truecolor (24-bit color) is supported by the current terminal.
-    //
-    // Terminals known *not* to support truecolor:
-    // - Apple Terminal.app: all versions before build 465
-    //
-    // Environment variables used:
-    // - `TERM_PROGRAM`: identifies the terminal application in use
-    // - `TERM_PROGRAM_VERSION`: build number of that terminal application
-    fn supports_true_color(term_program: Option<&str>, term_program_version: Option<&str>) -> bool {
-        if term_program != Some("Apple_Terminal") {
-            return true;
-        }
-        let build_number = term_program_version
-            .and_then(|version| version.split('.').next())
-            .and_then(|version| version.parse::<u32>().ok())
-            .unwrap_or(0);
-        build_number >= 465
-    }
-}
+    /// RGB colors from the Tailwind palette.
+    const TRUE_COLOR: Self = Self {
+        min: tailwind::BLUE.c900,
+        max: tailwind::BLUE.c800,
+        length: tailwind::SLATE.c700,
+        percentage: tailwind::SLATE.c800,
+        ratio: tailwind::SLATE.c900,
+        fill: tailwind::SLATE.c950,
+        tab_fg: tailwind::SLATE.c200,
+    };
 
-#[cfg(test)]
-mod tests {
-    use ratatui::style::Color;
-
-    use super::Theme;
-
-    #[test]
-    fn apple_terminal_before_build_465_does_not_support_true_color() {
-        assert!(!Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("464")
-        ));
-        assert!(!Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("455.1")
-        ));
-        assert!(!Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("unknown")
-        ));
-        assert!(!Theme::supports_true_color(Some("Apple_Terminal"), None));
-    }
-
-    #[test]
-    fn apple_terminal_build_465_and_later_supports_true_color() {
-        assert!(Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("465")
-        ));
-        assert!(Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("465.1")
-        ));
-        assert!(Theme::supports_true_color(
-            Some("Apple_Terminal"),
-            Some("500")
-        ));
-    }
-
-    #[test]
-    fn other_terminals_support_true_color() {
-        assert!(Theme::supports_true_color(Some("iTerm.app"), Some("3.5.0")));
-        assert!(Theme::supports_true_color(Some("WezTerm"), None));
-        assert!(Theme::supports_true_color(None, None));
-    }
-
-    #[test]
-    fn theme_falls_back_to_indexed_colors_without_true_color() {
-        let theme = Theme::from_true_color(false);
-        assert_eq!(theme.min, Color::Indexed(24));
-        assert_eq!(theme.max, Color::Indexed(25));
-        assert_eq!(theme.length, Color::Indexed(67));
-        assert_eq!(theme.percentage, Color::Indexed(18));
-        assert_eq!(theme.ratio, Color::Indexed(17));
-        assert_eq!(theme.fill, Color::Indexed(16));
-        assert_eq!(theme.tab_fg, Color::Indexed(252));
-    }
-
-    #[test]
-    fn theme_uses_truecolor_when_supported() {
-        let theme = Theme::from_true_color(true);
-        assert!(matches!(theme.min, Color::Rgb(..)));
-        assert!(matches!(theme.tab_fg, Color::Rgb(..)));
-    }
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        min: Color::Indexed(24),
+        max: Color::Indexed(25),
+        length: Color::Indexed(239),
+        percentage: Color::Indexed(237),
+        ratio: Color::Indexed(235),
+        fill: Color::Indexed(233),
+        tab_fg: Color::Indexed(252),
+    };
 }
