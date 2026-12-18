@@ -97,6 +97,7 @@ pub struct ListState {
 /// when supplied with [`ListState::with_item_count`]. Before that, navigation is unbounded.
 #[derive(Debug, Default, Clone, Copy, Eq, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum SelectionMode {
     /// Stop at the first or last item.
     #[default]

@@ -10,6 +10,7 @@ use crate::symbols::merge::MergeStrategy;
 /// Cell diffing options
 #[derive(Debug, Default, Clone, Eq, PartialEq, Hash, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum CellDiffOption {
     #[default]
     /// No special option.

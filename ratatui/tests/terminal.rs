@@ -71,9 +71,7 @@ fn terminal_insert_before_moves_viewport() -> Result<(), Box<dyn Error>> {
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     // insert_before cannot guarantee the contents of the viewport remain unharmed
@@ -113,9 +111,7 @@ fn terminal_insert_before_moves_viewport_does_not_clobber() -> Result<(), Box<dy
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     terminal.draw(|f| {
@@ -153,9 +149,7 @@ fn terminal_insert_before_scrolls_on_large_input() -> Result<(), Box<dyn Error>>
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     terminal.insert_before(5, |buf| {
@@ -197,9 +191,7 @@ fn terminal_insert_before_scrolls_on_large_input_does_not_clobber() -> Result<()
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     terminal.draw(|f| {
@@ -243,9 +235,7 @@ fn terminal_insert_before_scrolls_on_many_inserts() -> Result<(), Box<dyn Error>
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     terminal.insert_before(1, |buf| {
@@ -296,9 +286,7 @@ fn terminal_insert_before_scrolls_on_many_inserts_does_not_clobber() -> Result<(
     let backend = TestBackend::new(20, 5);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(1),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(1)),
     )?;
 
     terminal.draw(|f| {
@@ -348,9 +336,7 @@ fn terminal_insert_before_large_viewport() -> Result<(), Box<dyn Error>> {
     let backend = TestBackend::new(20, 3);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(3),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(3)),
     )?;
 
     terminal.insert_before(1, |buf| {
@@ -417,9 +403,7 @@ fn terminal_insert_before_large_viewport_does_not_clobber() -> Result<(), Box<dy
     let backend = TestBackend::new(20, 3);
     let mut terminal = Terminal::with_options(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(3),
-        },
+        TerminalOptions::default().viewport(Viewport::Inline(3)),
     )?;
 
     terminal.draw(|f| {

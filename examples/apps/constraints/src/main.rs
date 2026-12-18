@@ -371,6 +371,7 @@ impl Example {
             Constraint::Fill(_) => THEME.fill,
             Constraint::Min(_) => THEME.min,
             Constraint::Max(_) => THEME.max,
+            _ => Color::DarkGray,
         };
         let fg = Color::White;
         let title = format!("{constraint}");

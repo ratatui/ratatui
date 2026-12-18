@@ -51,9 +51,8 @@ const TICK_RATE: Duration = Duration::from_millis(200);
 /// [`NUM_WORKERS`] workers.
 fn main() -> Result<()> {
     color_eyre::install()?;
-    let mut terminal = ratatui::init_with_options(TerminalOptions {
-        viewport: Viewport::Inline(6),
-    });
+    let mut terminal =
+        ratatui::init_with_options(TerminalOptions::default().viewport(Viewport::Inline(6)));
     let result = App::new().run(&mut terminal);
     ratatui::restore();
     result

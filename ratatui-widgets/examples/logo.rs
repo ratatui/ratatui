@@ -24,9 +24,8 @@ use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
 
 fn main() -> Result<()> {
     color_eyre::install()?;
-    let terminal = ratatui::init_with_options(TerminalOptions {
-        viewport: Viewport::Inline(3),
-    });
+    let terminal =
+        ratatui::init_with_options(TerminalOptions::default().viewport(Viewport::Inline(3)));
     let size = match args().nth(1).as_deref() {
         Some("small") => RatatuiLogoSize::Small,
         Some("tiny") => RatatuiLogoSize::Tiny,

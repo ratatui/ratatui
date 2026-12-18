@@ -91,9 +91,7 @@ impl<B: ScrollByRegion> Terminal<B> {
     /// backend.set_cursor_position(Position::new(0, 3))?;
     /// let mut terminal = Terminal::with_options(
     ///     backend,
-    ///     TerminalOptions {
-    ///         viewport: Viewport::Inline(4),
-    ///     },
+    ///     TerminalOptions::default().viewport(Viewport::Inline(4)),
     /// )?;
     ///
     /// terminal.insert_before(1, |buf| {
@@ -257,9 +255,7 @@ mod tests {
     #[test]
     fn insert_before_is_noop_when_terminal_has_no_rows() {
         let backend = TestBackend::new(5, 0);
-        let options = TerminalOptions {
-            viewport: Viewport::Inline(3),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Inline(3));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         let scrollback = terminal.backend().scrollback().clone();
 
@@ -304,9 +300,7 @@ mod tests {
     #[test]
     fn insert_before_skips_cells_hidden_behind_wide_glyphs() {
         let backend = TestBackend::new(3, 4);
-        let options = TerminalOptions {
-            viewport: Viewport::Inline(1),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Inline(1));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal
@@ -331,9 +325,7 @@ mod tests {
         // drawn with `draw_lines` and later ones with `draw_lines_over_cleared`, so put a wide
         // glyph on both.
         let backend = TestBackend::new(3, 2);
-        let options = TerminalOptions {
-            viewport: Viewport::Inline(2),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Inline(2));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal
@@ -378,9 +370,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -458,9 +448,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -527,9 +515,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -584,9 +570,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 

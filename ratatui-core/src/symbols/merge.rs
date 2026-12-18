@@ -59,6 +59,7 @@ use core::str::FromStr;
 ///     https://docs.rs/ratatui/latest/ratatui/widgets/struct.Block.html#method.merge_borders
 /// [`Cell::merge_symbol`]: crate::buffer::Cell::merge_symbol
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Default)]
+#[non_exhaustive]
 pub enum MergeStrategy {
     /// Replaces the previous symbol with the next one.
     ///

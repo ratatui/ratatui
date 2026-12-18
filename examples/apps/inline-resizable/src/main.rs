@@ -36,9 +36,9 @@ fn main() -> Result<()> {
     color_eyre::install()?;
 
     // Start with an inline viewport of height 6
-    let mut terminal = ratatui::init_with_options(TerminalOptions {
-        viewport: Viewport::Inline(INITIAL_HEIGHT),
-    });
+    let mut terminal = ratatui::init_with_options(
+        TerminalOptions::default().viewport(Viewport::Inline(INITIAL_HEIGHT)),
+    );
 
     let mut app = App::new();
     let app_result = app.run(&mut terminal);

@@ -6,6 +6,7 @@ use super::{Color, Modifier, Style};
 
 /// Error type for converting between `anstyle` colors and `Color`
 #[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TryFromColorError {
     #[error("cannot convert Ratatui Color to an Ansi256Color as it is not an indexed color")]
     Ansi256,
