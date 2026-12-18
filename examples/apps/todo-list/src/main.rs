@@ -171,7 +171,7 @@ impl App {
         let mode = self.todo_list.state.selection_mode_mut();
         *mode = match *mode {
             SelectionMode::Clamp => SelectionMode::Wrap,
-            SelectionMode::Wrap => SelectionMode::Clamp,
+            _ => SelectionMode::Clamp,
         };
     }
 
@@ -218,6 +218,7 @@ impl App {
         let mode = match self.todo_list.state.selection_mode() {
             SelectionMode::Clamp => "clamp",
             SelectionMode::Wrap => "wrap",
+            _ => "other",
         };
         Paragraph::new(vec![
             Line::raw("Use ↓↑ to move, ← to unselect, → to change status, g/G to go top/bottom."),

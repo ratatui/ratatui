@@ -8,6 +8,7 @@ use crate::canvas::{Painter, Shape};
 ///
 /// You generally want a [high](MapResolution::High) resolution map.
 #[derive(Debug, Default, Display, EnumString, Clone, Copy, Eq, PartialEq, Hash)]
+#[non_exhaustive]
 pub enum MapResolution {
     /// A lesser resolution for the [`Map`] [`Shape`].
     ///

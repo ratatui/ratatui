@@ -334,9 +334,7 @@ mod tests {
         backend
             .set_cursor_position(Position { x: 2, y: 2 })
             .unwrap();
-        let options = TerminalOptions {
-            viewport: Viewport::Inline(2),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Inline(2));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         terminal
             .backend_mut()
@@ -372,9 +370,7 @@ mod tests {
         // ClearType::AfterCursor starting at the viewport origin.
         let mut backend = TestBackend::with_lines(["before 1  ", "viewport 1", "viewport 2"]);
         backend.set_cursor_position((2, 0)).unwrap();
-        let options = TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(0, 1, 10, 2)));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal.clear().unwrap();
@@ -395,9 +391,7 @@ mod tests {
     #[test]
     fn clear_fixed_uses_saved_cursor_without_querying() {
         let backend = TestBackend::new(10, 3);
-        let options = TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(0, 1, 10, 2)));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         let query_count = terminal.backend().cursor_position_query_count();
 
@@ -414,9 +408,7 @@ mod tests {
         let mut backend =
             TestBackend::with_lines(["before 1  ", "viewport 1", "viewport 2", "after 1   "]);
         backend.set_cursor_position((1, 0)).unwrap();
-        let options = TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(0, 1, 10, 2)));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal.clear().unwrap();
@@ -438,9 +430,7 @@ mod tests {
         let mut backend =
             TestBackend::with_lines(["before 1  ", "viewport 1", "viewport 2", "after 1   "]);
         backend.set_cursor_position((3, 0)).unwrap();
-        let options = TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(1, 1, 3, 2)),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(1, 1, 3, 2)));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal.clear().unwrap();
@@ -470,9 +460,7 @@ mod tests {
         backend
             .set_cursor_position(Position { x: 2, y: 2 })
             .unwrap();
-        let options = TerminalOptions {
-            viewport: Viewport::Inline(2),
-        };
+        let options = TerminalOptions::default().viewport(Viewport::Inline(2));
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
         terminal.clear_viewport().unwrap();

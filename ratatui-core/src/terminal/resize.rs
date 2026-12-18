@@ -170,7 +170,8 @@ mod tests {
 
     fn clears_on_horizontal_shrink(viewport: Viewport) -> Vec<ClearType> {
         let backend = ClearBackend::default();
-        let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport }).unwrap();
+        let mut terminal =
+            Terminal::with_options(backend, TerminalOptions::default().viewport(viewport)).unwrap();
         terminal.backend_mut().0.clear();
         terminal.resize(Rect::new(0, 0, 40, 24)).unwrap();
         terminal.backend().0.clone()
@@ -263,9 +264,7 @@ mod tests {
         let backend = TestBackend::with_lines(["xxx", "yyy"]);
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(1, 0, 2, 2)),
-            },
+            TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(1, 0, 2, 2))),
         )
         .unwrap();
 
@@ -281,9 +280,7 @@ mod tests {
         let backend = TestBackend::new(5, 3);
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(1, 1, 2, 1)),
-            },
+            TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(1, 1, 2, 1))),
         )
         .unwrap();
 
@@ -309,9 +306,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -361,9 +356,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(10),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(10)),
         )
         .unwrap();
 
@@ -381,9 +374,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -420,9 +411,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(1),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(1)),
         )
         .unwrap();
 
@@ -475,9 +464,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(2),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(2)),
         )
         .unwrap();
 

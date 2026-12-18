@@ -631,9 +631,7 @@ mod tests {
         let backend = TestBackend::new(5, 3);
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(2, 1, 2, 1)),
-            },
+            TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(2, 1, 2, 1))),
         )
         .unwrap();
 
@@ -666,9 +664,7 @@ mod tests {
         inner.set_cursor_position((0, 2)).unwrap();
         let mut terminal = Terminal::with_options(
             inner,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -715,9 +711,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -779,9 +773,7 @@ mod tests {
             .unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 

@@ -153,6 +153,7 @@ impl<'a> Axis<'a> {
 
 /// Used to determine which style of graphing to use
 #[derive(Debug, Default, Display, EnumString, Clone, Copy, Eq, PartialEq, Hash)]
+#[non_exhaustive]
 pub enum GraphType {
     /// Draw each point. This is the default.
     #[default]
@@ -177,6 +178,7 @@ pub enum GraphType {
 ///
 /// See [`Chart::legend_position`]
 #[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum LegendPosition {
     /// Legend is centered on top
     Top,

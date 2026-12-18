@@ -86,6 +86,7 @@ static LAYOUT_CACHE: critical_section::Mutex<core::cell::RefCell<Option<Cache>>>
 /// See the [`Layout::spacing`] method for details on how to use this enum.
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Spacing {
     Space(u16),
     Overlap(u16),

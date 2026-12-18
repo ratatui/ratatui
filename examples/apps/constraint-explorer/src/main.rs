@@ -140,6 +140,7 @@ impl App {
             | Constraint::Fill(v)
             | Constraint::Percentage(v) => *v = v.saturating_add(1),
             Constraint::Ratio(_n, d) => *d = d.saturating_add(1),
+            _ => {}
         }
     }
 
@@ -154,6 +155,7 @@ impl App {
             | Constraint::Fill(v)
             | Constraint::Percentage(v) => *v = v.saturating_sub(1),
             Constraint::Ratio(_n, d) => *d = d.saturating_sub(1),
+            _ => {}
         }
     }
 
@@ -232,6 +234,7 @@ impl From<Constraint> for ConstraintName {
             Min(_) => Self::Min,
             Max(_) => Self::Max,
             Fill(_) => Self::Fill,
+            _ => unimplemented!("constraint-explorer does not support {constraint}"),
         }
     }
 }
