@@ -377,7 +377,7 @@ pub trait Backend {
     /// The default implementation returns `false`. Backends that can emit the begin/end sequences
     /// should override this to return `true` and implement
     /// [`begin_synchronized_update`](Self::begin_synchronized_update) and
-    /// [`end_synchronized_update`](Self::end_synchronized_update). When this returns `False`,
+    /// [`end_synchronized_update`](Self::end_synchronized_update). When this returns `false`,
     /// [`Terminal`](crate::terminal::Terminal) falls back to hiding the cursor before writing the
     /// frame diff.
     fn supports_synchronized_update(&self) -> bool {

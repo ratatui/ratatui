@@ -1,5 +1,5 @@
 use crate::backend::Backend;
-use crate::layout::{Position, Rect};
+use crate::layout::Position;
 use crate::terminal::{CompletedFrame, CursorVisibility, Frame, Terminal};
 
 impl<B: Backend> Terminal<B> {
@@ -300,7 +300,7 @@ impl<B: Backend> Terminal<B> {
         // Backends without synchronized output fall back to hiding a known-visible cursor before
         // the diff. That fallback is coordinated with the cursor handling below so a frame that
         // drops the cursor does not emit Hide twice.
-        let synchronized = self.backend.supports_synchronized_update();
+        let synchronized = self.synchronized_output && self.backend.supports_synchronized_update();
         if synchronized {
             self.backend.begin_synchronized_update()?;
         }
@@ -310,29 +310,45 @@ impl<B: Backend> Terminal<B> {
         // construct the completed frame.
         let result = self.apply_buffer_body(cursor_position, synchronized);
 
-        if synchronized {
-            // Always end a successfully begun synchronized update, even when the frame failed
-            // part-way through, so the terminal is not left buffering output indefinitely.
-            let end_result = self.backend.end_synchronized_update();
-            match (&result, end_result) {
-                (Err(_), _) => return Err(result.expect_err("checked above")),
-                (_, Err(err)) => return Err(err),
-                _ => {}
-            }
+        // Always end a successfully begun synchronized update, even when the frame failed
+        // part-way through, so the terminal is not left buffering output indefinitely. The end
+        // sequence is written before the backend flush below so that it reaches the terminal in
+        // this frame rather than sitting in a buffered writer until the next one.
+        let end_result = if synchronized {
+            self.backend.end_synchronized_update()
+        } else {
+            Ok(())
+        };
+        let flush_result = self.backend.flush();
+        result?;
+        end_result?;
+        flush_result?;
+
+        // Only once the flush succeeds is the cursor provably at the requested position and
+        // visible, so the state is marked `Visible` here rather than when the `Show` sequence was
+        // emitted. If the flush fails, the state is left as-is (`Unknown` or `Hidden`) and the
+        // next draw re-shows the cursor.
+        if cursor_position.is_some() {
+            self.cursor_visibility = CursorVisibility::Visible;
         }
 
-        result.map(|(area, count)| CompletedFrame {
+        let completed_frame = CompletedFrame {
             buffer: &self.buffers[1 - self.current],
-            area,
-            count,
-        })
+            area: self.last_known_area,
+            count: self.frame_count,
+        };
+
+        // increment frame count before returning from draw
+        self.frame_count = self.frame_count.wrapping_add(1);
+
+        Ok(completed_frame)
     }
 
     fn apply_buffer_body(
         &mut self,
         cursor_position: Option<Position>,
         synchronized: bool,
-    ) -> Result<(Rect, usize), B::Error> {
+    ) -> Result<(), B::Error> {
         let mut hid_for_frame = false;
         if !synchronized
             && self.cursor_visibility == CursorVisibility::Visible
@@ -361,7 +377,7 @@ impl<B: Backend> Terminal<B> {
                 // after a direct backend mutation) or `Hidden`, a `Show` is emitted for safety.
                 //
                 // The backend is called directly rather than via [`Terminal::show_cursor`] so the
-                // `Visible` state is only recorded after the flush below succeeds; a failure that
+                // `Visible` state is only recorded after the backend flush succeeds; a failure that
                 // leaves the cursor's visibility unknown must not be mistaken for `Visible`.
                 if self.cursor_visibility != CursorVisibility::Visible {
                     self.backend.show_cursor()?;
@@ -371,23 +387,7 @@ impl<B: Backend> Terminal<B> {
         }
 
         self.swap_buffers();
-
-        // Flush any buffered backend output. Only once this succeeds is the cursor
-        // provably at the requested position and visible, so the state is marked `Visible` here
-        // rather than when the `Show` sequence was emitted above. If this flush fails, the state
-        // is left as-is (`Unknown` or `Hidden`) and the next draw re-shows the cursor.
-        self.backend.flush()?;
-        if cursor_position.is_some() {
-            self.cursor_visibility = CursorVisibility::Visible;
-        }
-
-        let area = self.last_known_area;
-        let count = self.frame_count;
-
-        // increment frame count before returning from draw
-        self.frame_count = self.frame_count.wrapping_add(1);
-
-        Ok((area, count))
+        Ok(())
     }
 }
 
@@ -679,6 +679,36 @@ mod tests {
         assert!(terminal.backend().cursor_visible());
     }
 
+    /// Turning synchronized output off uses the hide-cursor fallback even when the backend
+    /// supports it.
+    #[test]
+    fn draw_skips_synchronized_update_when_turned_off() {
+        let mut backend = TestBackend::new(3, 2);
+        backend.set_synchronized_update_support(true);
+        let options = TerminalOptions {
+            synchronized_output: false,
+            ..Default::default()
+        };
+        let mut terminal = Terminal::with_options(backend, options).unwrap();
+
+        terminal
+            .draw(|frame| frame.set_cursor_position((0, 0)))
+            .unwrap();
+        let hides = terminal.backend().hide_cursor_count();
+
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(1, 0)] = Cell::new("x");
+                frame.set_cursor_position((0, 0));
+            })
+            .unwrap();
+
+        assert_eq!(terminal.backend().begin_synchronized_update_count(), 0);
+        assert_eq!(terminal.backend().end_synchronized_update_count(), 0);
+        assert_eq!(terminal.backend().hide_cursor_count(), hides + 1);
+        assert!(terminal.backend().cursor_visible());
+    }
+
     /// An unchanged frame writes nothing, so the cursor is neither hidden nor re-shown.
     ///
     /// Hiding and re-showing it for an empty diff would re-arm the cursor blink, which is what
@@ -791,6 +821,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Fixed(Rect::new(2, 1, 2, 1)),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -826,6 +857,7 @@ mod tests {
             inner,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -875,6 +907,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -939,6 +972,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();

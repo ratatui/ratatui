@@ -348,6 +348,7 @@ mod tests {
             .unwrap();
         let options = TerminalOptions {
             viewport: Viewport::Inline(2),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         terminal
@@ -386,6 +387,7 @@ mod tests {
         backend.set_cursor_position((2, 0)).unwrap();
         let options = TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
@@ -409,6 +411,7 @@ mod tests {
         let backend = TestBackend::new(10, 3);
         let options = TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         let query_count = terminal.backend().cursor_position_query_count();
@@ -428,6 +431,7 @@ mod tests {
         backend.set_cursor_position((1, 0)).unwrap();
         let options = TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 1, 10, 2)),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
@@ -452,6 +456,7 @@ mod tests {
         backend.set_cursor_position((3, 0)).unwrap();
         let options = TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(1, 1, 3, 2)),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
@@ -484,6 +489,7 @@ mod tests {
             .unwrap();
         let options = TerminalOptions {
             viewport: Viewport::Inline(2),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 

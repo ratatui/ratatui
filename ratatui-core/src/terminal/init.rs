@@ -58,6 +58,7 @@ impl<B: Backend> Terminal<B> {
             backend,
             TerminalOptions {
                 viewport: Viewport::Fullscreen,
+                ..Default::default()
             },
         )
     }
@@ -99,7 +100,7 @@ impl<B: Backend> Terminal<B> {
     ///
     /// let backend = CrosstermBackend::new(stdout());
     /// let viewport = Viewport::Fixed(Rect::new(0, 0, 10, 10));
-    /// let _terminal = Terminal::with_options(backend, TerminalOptions { viewport })?;
+    /// let _terminal = Terminal::with_options(backend, TerminalOptions { viewport, ..Default::default() })?;
     /// # }
     /// # #[cfg(not(feature = "crossterm"))]
     /// # {
@@ -110,7 +111,7 @@ impl<B: Backend> Terminal<B> {
     /// # };
     /// # let backend = TestBackend::new(10, 10);
     /// # let viewport = Viewport::Fixed(Rect::new(0, 0, 10, 10));
-    /// # let _terminal = Terminal::with_options(backend, TerminalOptions { viewport })?;
+    /// # let _terminal = Terminal::with_options(backend, TerminalOptions { viewport, ..Default::default() })?;
     /// # }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -137,6 +138,7 @@ impl<B: Backend> Terminal<B> {
     ///
     /// let options = TerminalOptions {
     ///     viewport: Viewport::Inline(4),
+    ///     ..Default::default()
     /// };
     /// let terminal =
     ///     Terminal::with_cursor_position(TestBackend::new(80, 24), options, Position { x: 0, y: 3 })?;
@@ -180,6 +182,7 @@ impl<B: Backend> Terminal<B> {
             last_known_area: area,
             last_known_cursor_pos: cursor_pos,
             frame_count: 0,
+            synchronized_output: options.synchronized_output,
         })
     }
 }
@@ -214,6 +217,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: viewport.clone(),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -237,6 +241,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -252,6 +257,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
             Position { x: 0, y: 3 },
         )
@@ -275,6 +281,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -294,6 +301,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(10),
+                ..Default::default()
             },
         )
         .unwrap();

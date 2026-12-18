@@ -38,6 +38,7 @@ use crate::layout::Rect;
 ///     CrosstermBackend::new(std::io::stdout()),
 ///     TerminalOptions {
 ///         viewport: Viewport::Fixed(Rect::new(10, 5, 20, 4)),
+///         ..Default::default()
 ///     },
 /// )?;
 ///

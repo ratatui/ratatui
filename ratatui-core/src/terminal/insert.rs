@@ -93,6 +93,7 @@ impl<B: ScrollByRegion> Terminal<B> {
     ///     backend,
     ///     TerminalOptions {
     ///         viewport: Viewport::Inline(4),
+    ///         ..Default::default()
     ///     },
     /// )?;
     ///
@@ -259,6 +260,7 @@ mod tests {
         let backend = TestBackend::new(5, 0);
         let options = TerminalOptions {
             viewport: Viewport::Inline(3),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
         let scrollback = terminal.backend().scrollback().clone();
@@ -306,6 +308,7 @@ mod tests {
         let backend = TestBackend::new(3, 4);
         let options = TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
@@ -333,6 +336,7 @@ mod tests {
         let backend = TestBackend::new(3, 2);
         let options = TerminalOptions {
             viewport: Viewport::Inline(2),
+            ..Default::default()
         };
         let mut terminal = Terminal::with_options(backend, options).unwrap();
 
@@ -380,6 +384,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -460,6 +465,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -529,6 +535,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -586,6 +593,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();

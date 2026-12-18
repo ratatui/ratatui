@@ -28,6 +28,7 @@ impl<B: Backend> Terminal<B> {
     ///
     /// let mut terminal = Terminal::with_options(backend, TerminalOptions {
     ///     viewport: Viewport::Inline(8),
+    ///     ..Default::default()
     /// })?;
     ///
     /// // Later, resize the viewport to 12 lines
@@ -167,6 +168,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Fixed(area),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -185,6 +187,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -217,6 +220,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -276,6 +280,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -294,6 +299,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -320,6 +326,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(5),
+                ..Default::default()
             },
         )
         .unwrap();
