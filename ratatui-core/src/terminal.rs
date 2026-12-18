@@ -216,7 +216,10 @@ use crate::layout::{Position, Rect};
 /// let viewport = Viewport::Fixed(Rect::new(0, 0, 30, 10));
 /// let fixed = Terminal::with_options(
 ///     CrosstermBackend::new(std::io::stdout()),
-///     TerminalOptions { viewport },
+///     TerminalOptions {
+///         viewport,
+///         ..Default::default()
+///     },
 /// )?;
 ///
 /// fixed.draw(|frame| {
@@ -266,6 +269,7 @@ use crate::layout::{Position, Rect};
 ///
 /// let options = TerminalOptions {
 ///     viewport: Viewport::Inline(10),
+///     ..Default::default()
 /// };
 /// let mut terminal = ratatui::try_init_with_options(options)?;
 ///
@@ -462,19 +466,43 @@ where
     /// This increments after each successful [`Terminal::draw`] / [`Terminal::try_draw`] and wraps
     /// at `usize::MAX`.
     frame_count: usize,
+    /// Whether frames are wrapped in synchronized output when the backend supports it.
+    ///
+    /// See [`TerminalOptions::synchronized_output`].
+    synchronized_output: bool,
 }
 
 /// Options to pass to [`Terminal::with_options`]
 ///
 /// Most applications can use [`Terminal::new`]. Use `TerminalOptions` when you need to configure a
-/// non-default [`Viewport`] at initialization time (see [`Terminal`] for an overview).
-#[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
+/// non-default [`Viewport`] or turn off synchronized output at initialization time (see
+/// [`Terminal`] for an overview).
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct TerminalOptions {
     /// Viewport used to draw to the terminal.
     ///
     /// See [`Terminal`] for a higher-level overview, and [`Viewport`] for the per-variant
     /// definition.
     pub viewport: Viewport,
+    /// Whether to wrap each frame in synchronized output (DEC private mode 2026).
+    ///
+    /// When this is `true` (the default) and the backend reports
+    /// [`supports_synchronized_update`](crate::backend::Backend::supports_synchronized_update),
+    /// each frame is sent between begin and end synchronized update sequences, so the terminal
+    /// shows the whole frame at once instead of a half-written one.
+    ///
+    /// Set this to `false` for terminals that mishandle the mode. Ratatui then hides a visible
+    /// cursor while it writes changed cells instead, so the cursor does not flicker across them.
+    pub synchronized_output: bool,
+}
+
+impl Default for TerminalOptions {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::default(),
+            synchronized_output: true,
+        }
+    }
 }
 
 impl<B> Drop for Terminal<B>

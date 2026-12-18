@@ -53,6 +53,7 @@ fn main() -> Result<()> {
     color_eyre::install()?;
     let mut terminal = ratatui::init_with_options(TerminalOptions {
         viewport: Viewport::Inline(6),
+        ..Default::default()
     });
     let result = App::new().run(&mut terminal);
     ratatui::restore();

@@ -73,6 +73,7 @@ fn terminal_insert_before_moves_viewport() -> Result<(), Box<dyn Error>> {
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -115,6 +116,7 @@ fn terminal_insert_before_moves_viewport_does_not_clobber() -> Result<(), Box<dy
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -155,6 +157,7 @@ fn terminal_insert_before_scrolls_on_large_input() -> Result<(), Box<dyn Error>>
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -199,6 +202,7 @@ fn terminal_insert_before_scrolls_on_large_input_does_not_clobber() -> Result<()
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -245,6 +249,7 @@ fn terminal_insert_before_scrolls_on_many_inserts() -> Result<(), Box<dyn Error>
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -298,6 +303,7 @@ fn terminal_insert_before_scrolls_on_many_inserts_does_not_clobber() -> Result<(
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(1),
+            ..Default::default()
         },
     )?;
 
@@ -350,6 +356,7 @@ fn terminal_insert_before_large_viewport() -> Result<(), Box<dyn Error>> {
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(3),
+            ..Default::default()
         },
     )?;
 
@@ -419,6 +426,7 @@ fn terminal_insert_before_large_viewport_does_not_clobber() -> Result<(), Box<dy
         backend,
         TerminalOptions {
             viewport: Viewport::Inline(3),
+            ..Default::default()
         },
     )?;
 

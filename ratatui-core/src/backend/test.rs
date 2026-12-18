@@ -38,6 +38,10 @@ pub struct TestBackend {
     cursor_position_queries: usize,
     show_cursor_calls: usize,
     hide_cursor_calls: usize,
+    synchronized_update_supported: bool,
+    synchronized_update_active: bool,
+    begin_synchronized_update_calls: usize,
+    end_synchronized_update_calls: usize,
 }
 
 /// Returns a string representation of the given buffer for debugging purpose.
@@ -82,6 +86,10 @@ impl TestBackend {
             cursor_position_queries: 0,
             show_cursor_calls: 0,
             hide_cursor_calls: 0,
+            synchronized_update_supported: false,
+            synchronized_update_active: false,
+            begin_synchronized_update_calls: 0,
+            end_synchronized_update_calls: 0,
         }
     }
 
@@ -108,6 +116,10 @@ impl TestBackend {
             cursor_position_queries: 0,
             show_cursor_calls: 0,
             hide_cursor_calls: 0,
+            synchronized_update_supported: false,
+            synchronized_update_active: false,
+            begin_synchronized_update_calls: 0,
+            end_synchronized_update_calls: 0,
         }
     }
 
@@ -142,6 +154,29 @@ impl TestBackend {
     /// Returns the number of times the cursor has been hidden.
     pub const fn hide_cursor_count(&self) -> usize {
         self.hide_cursor_calls
+    }
+
+    /// Enables or disables synchronized-update support for this backend.
+    ///
+    /// Tests use this to exercise both the synchronized-output frame path and the
+    /// hide-cursor fallback in [`Terminal::draw`](crate::terminal::Terminal::draw).
+    pub const fn set_synchronized_update_support(&mut self, supported: bool) {
+        self.synchronized_update_supported = supported;
+    }
+
+    /// Returns whether synchronized output is currently active.
+    pub const fn synchronized_update_active(&self) -> bool {
+        self.synchronized_update_active
+    }
+
+    /// Returns the number of times a synchronized update has been begun.
+    pub const fn begin_synchronized_update_count(&self) -> usize {
+        self.begin_synchronized_update_calls
+    }
+
+    /// Returns the number of times a synchronized update has been ended.
+    pub const fn end_synchronized_update_count(&self) -> usize {
+        self.end_synchronized_update_calls
     }
 
     /// Returns a reference to the internal scrollback buffer of the `TestBackend`.
@@ -419,6 +454,22 @@ impl Backend for TestBackend {
     fn flush(&mut self) -> Result<()> {
         Ok(())
     }
+
+    fn supports_synchronized_update(&self) -> bool {
+        self.synchronized_update_supported
+    }
+
+    fn begin_synchronized_update(&mut self) -> Result<()> {
+        self.synchronized_update_active = true;
+        self.begin_synchronized_update_calls += 1;
+        Ok(())
+    }
+
+    fn end_synchronized_update(&mut self) -> Result<()> {
+        self.synchronized_update_active = false;
+        self.end_synchronized_update_calls += 1;
+        Ok(())
+    }
 }
 
 impl ScrollByRegion for TestBackend {
@@ -525,6 +576,10 @@ mod tests {
                 cursor_position_queries: 0,
                 show_cursor_calls: 0,
                 hide_cursor_calls: 0,
+                synchronized_update_supported: false,
+                synchronized_update_active: false,
+                begin_synchronized_update_calls: 0,
+                end_synchronized_update_calls: 0,
             }
         );
     }
