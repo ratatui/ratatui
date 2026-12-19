@@ -155,6 +155,69 @@ mod tests {
     }
 
     #[test]
+    fn draw_hides_cursor_while_writing_a_changed_frame() {
+        let backend = TestBackend::new(10, 2);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // First frame: the cursor is unknown to Ratatui, so only a `Show` is sent.
+        terminal
+            .draw(|frame| {
+                frame.render_widget("first", frame.area());
+                frame.set_cursor_position((0, 1));
+            })
+            .unwrap();
+        assert_eq!(terminal.backend().hide_cursor_count(), 0);
+        assert_eq!(terminal.backend().show_cursor_count(), 1);
+
+        // A changed frame must be written with the cursor hidden, so the caret does not
+        // ride across the cells being written, and must be visible again afterwards.
+        terminal
+            .draw(|frame| {
+                frame.render_widget("second", frame.area());
+                frame.set_cursor_position((0, 1));
+            })
+            .unwrap();
+        assert_eq!(terminal.backend().hide_cursor_count(), 1);
+        assert_eq!(terminal.backend().show_cursor_count(), 2);
+        assert!(terminal.backend().cursor_visible());
+
+        // An unchanged frame writes no cells, so the cursor is left untouched.
+        terminal
+            .draw(|frame| {
+                frame.render_widget("second", frame.area());
+                frame.set_cursor_position((0, 1));
+            })
+            .unwrap();
+        assert_eq!(terminal.backend().hide_cursor_count(), 1);
+        assert_eq!(terminal.backend().show_cursor_count(), 2);
+    }
+
+    #[test]
+    fn draw_hides_cursor_before_writing_when_apply_buffer_has_no_position() {
+        let backend = TestBackend::new(10, 2);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| {
+                frame.render_widget("first", frame.area());
+                frame.set_cursor_position((0, 1));
+            })
+            .unwrap();
+
+        terminal
+            .draw(|frame| {
+                frame.render_widget("second", frame.area());
+            })
+            .unwrap();
+
+        // The changed frame was written with the cursor hidden and stays hidden afterwards,
+        // matching the `cursor_position = None` contract.
+        assert_eq!(terminal.backend().hide_cursor_count(), 1);
+        assert_eq!(terminal.backend().show_cursor_count(), 1);
+        assert!(!terminal.backend().cursor_visible());
+    }
+
+    #[test]
     #[allow(deprecated)]
     fn deprecated_cursor_wrappers_delegate_to_position_apis() {
         let backend = TestBackend::new(10, 5);
