@@ -292,7 +292,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ratatui",
 ]
 
@@ -481,7 +481,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ratatui",
 ]
 
@@ -568,7 +568,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ratatui",
  "strum",
 ]
@@ -852,7 +852,7 @@ dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
  "indoc",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff",
  "palette",
  "rand 0.10.4",
@@ -1446,7 +1446,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ratatui",
 ]
 
@@ -1689,6 +1689,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -2668,7 +2677,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing 0.1.44",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2824,7 +2833,7 @@ dependencies = [
  "document-features",
  "hashbrown 0.17.2",
  "indoc",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "kasuari",
  "lru",
  "palette",
@@ -2912,7 +2921,7 @@ dependencies = [
  "document-features",
  "indoc",
  "instability",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "line-clipping",
  "portable-atomic-util",
  "pretty_assertions",
@@ -3180,7 +3189,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3651,7 +3660,7 @@ dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
  "fakeit",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ratatui",
  "unicode-width",
 ]
@@ -3690,7 +3699,7 @@ dependencies = [
  "parking_lot",
  "rustix 1.0.8",
  "signal-hook",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
