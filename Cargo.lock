@@ -839,7 +839,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "crossterm 0.29.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui",
  "termion",
  "termwiz",
@@ -855,7 +855,7 @@ dependencies = [
  "itertools 0.15.0",
  "jiff",
  "palette",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_chacha 0.10.0",
  "ratatui",
  "strum",
@@ -1626,7 +1626,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui",
 ]
 
@@ -2045,7 +2045,7 @@ dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
  "line_drawing",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui",
 ]
 
@@ -2644,7 +2644,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.1",
  "lru-slab",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -2707,9 +2707,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.1",
@@ -2782,7 +2782,7 @@ dependencies = [
  "jiff",
  "palette",
  "pretty_assertions",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui-calendar",
  "ratatui-core",
  "ratatui-crossterm",
@@ -4302,7 +4302,7 @@ dependencies = [
  "color-eyre",
  "colorgrad",
  "crossterm 0.29.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui",
 ]
 
@@ -4478,7 +4478,7 @@ version = "0.0.0"
 dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ratatui",
 ]
 
