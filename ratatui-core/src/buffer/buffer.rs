@@ -707,7 +707,7 @@ impl Buffer {
         for i in (0..size).rev() {
             let (x, y) = self.pos_of(i);
             // New index in content
-            let k = ((y - area.y) * area.width + x - area.x) as usize;
+            let k = usize::from(y - area.y) * usize::from(area.width) + usize::from(x - area.x);
             if i != k {
                 self.content[k] = self.content[i].clone();
                 self.content[i].reset();
@@ -720,7 +720,7 @@ impl Buffer {
         for i in 0..size {
             let (x, y) = other.pos_of(i);
             // New index in content
-            let k = ((y - area.y) * area.width + x - area.x) as usize;
+            let k = usize::from(y - area.y) * usize::from(area.width) + usize::from(x - area.x);
             self.content[k] = other.content[i].clone();
         }
         self.area = area;
@@ -1808,6 +1808,41 @@ mod tests {
             height: 4,
         };
         assert_eq!(one, expected);
+    }
+
+    #[test]
+    fn merge_large_area() {
+        let mut one = Buffer::empty(Rect::new(1, 1, 256, 257));
+        one[(1, 1)].set_symbol("A");
+        one[(256, 257)].set_symbol("C");
+        let two = Buffer::filled(Rect::new(0, 0, 1, 1), Cell::new("B"));
+
+        one.merge(&two);
+
+        assert_eq!(one.area, Rect::new(0, 0, 257, 258));
+        assert_eq!(one[(0, 0)].symbol(), "B");
+        assert_eq!(one[(1, 1)].symbol(), "A");
+        assert_eq!(one[(256, 257)].symbol(), "C");
+        assert_eq!(one[(256, 0)].symbol(), " ");
+
+        let three = Buffer::filled(Rect::new(256, 257, 1, 1), Cell::new("D"));
+        one.merge(&three);
+
+        assert_eq!(one[(0, 0)].symbol(), "B");
+        assert_eq!(one[(256, 257)].symbol(), "D");
+        assert_eq!(one[(256, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn merge_with_offset_near_u16_max() {
+        let mut one = Buffer::filled(Rect::new(100, 0, 100, 655), Cell::new("A"));
+        let two = Buffer::filled(Rect::new(100, 0, 1, 1), Cell::new("B"));
+
+        one.merge(&two);
+
+        assert_eq!(one.area, Rect::new(100, 0, 100, 655));
+        assert_eq!(one[(100, 0)].symbol(), "B");
+        assert_eq!(one[(199, 654)].symbol(), "A");
     }
 
     #[rstest]
