@@ -4,7 +4,7 @@ use ratatui_core::text::{Line, ToLine};
 use ratatui_core::widgets::{StatefulWidget, Widget};
 
 use crate::block::BlockExt;
-use crate::list::{List, ListDirection, ListState};
+use crate::list::{List, ListDirection, ListItem, ListState};
 
 impl Widget for List<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
@@ -222,37 +222,50 @@ impl List<'_> {
     ) -> Option<usize> {
         let last_valid_index = self.items.len().saturating_sub(1);
         let selected = selected?.min(last_valid_index);
+        if self.scroll_padding == 0 {
+            return Some(selected);
+        }
 
         // The below loop handles situations where the list item sizes may not be consistent,
         // where the offset would have excluded some items that we want to include, or could
         // cause the offset value to be set to an inconsistent value each time we render.
         // The padding value will be reduced in case any of these issues would occur
-        let mut scroll_padding = self.scroll_padding;
-        while scroll_padding > 0 {
-            let mut height_around_selected = 0;
-            let start = selected.saturating_sub(scroll_padding);
-            let end = selected
-                .saturating_add(scroll_padding)
-                .min(last_valid_index);
-            for item in &self.items[start..=end] {
-                height_around_selected += item.height();
+        let max_padding = selected.max(last_valid_index - selected);
+        let mut scroll_padding = self.scroll_padding.min(max_padding);
+        let start = selected.saturating_sub(scroll_padding);
+        let end = selected
+            .saturating_add(scroll_padding)
+            .min(last_valid_index);
+        let mut height_around_selected = self.items[start..=end]
+            .iter()
+            .map(ListItem::height)
+            .sum::<usize>();
+
+        while scroll_padding > 0 && height_around_selected > max_height {
+            if let Some(index) = selected.checked_sub(scroll_padding) {
+                height_around_selected =
+                    height_around_selected.saturating_sub(self.items[index].height());
             }
-            if height_around_selected <= max_height {
-                break;
+            if let Some(index) = selected
+                .checked_add(scroll_padding)
+                .filter(|&index| index <= last_valid_index)
+            {
+                height_around_selected =
+                    height_around_selected.saturating_sub(self.items[index].height());
             }
             scroll_padding -= 1;
         }
 
-        Some(
-            if (selected + scroll_padding).min(last_valid_index) >= last_visible_index {
-                selected + scroll_padding
-            } else if selected.saturating_sub(scroll_padding) < first_visible_index {
-                selected.saturating_sub(scroll_padding)
-            } else {
-                selected
-            }
-            .min(last_valid_index),
-        )
+        let selected_after_padding = selected
+            .saturating_add(scroll_padding)
+            .min(last_valid_index);
+        Some(if selected_after_padding >= last_visible_index {
+            selected_after_padding
+        } else if selected.saturating_sub(scroll_padding) < first_visible_index {
+            selected.saturating_sub(scroll_padding)
+        } else {
+            selected
+        })
     }
 }
 
@@ -1392,6 +1405,35 @@ mod tests {
                 "   Item 3 ",
                 "          "])
         );
+    }
+
+    #[test]
+    fn padding_usize_max_does_not_overflow() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 4));
+        let mut state = ListState::default().with_selected(Some(1));
+        let list = List::new(["Item 0", "Item 1"])
+            .scroll_padding(usize::MAX)
+            .highlight_symbol(">> ");
+
+        StatefulWidget::render(list, buffer.area, &mut buffer, &mut state);
+        assert_eq!(state.offset(), 0);
+        assert_eq!(
+            buffer,
+            Buffer::with_lines(["   Item 0 ", ">> Item 1 ", "          ", "          "])
+        );
+    }
+
+    #[test]
+    fn padding_usize_max_when_items_exceed_height() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 2));
+        let mut state = ListState::default().with_selected(Some(1));
+        let list = List::new(["Item 0", "Item 1", "Item 2"])
+            .scroll_padding(usize::MAX)
+            .highlight_symbol(">> ");
+
+        StatefulWidget::render(list, buffer.area, &mut buffer, &mut state);
+        assert_eq!(state.offset(), 0);
+        assert_eq!(buffer, Buffer::with_lines(["   Item 0 ", ">> Item 1 "]));
     }
 
     /// Regression test for a bug where highlight symbol being greater than width caused a panic due
