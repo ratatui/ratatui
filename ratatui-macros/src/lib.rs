@@ -183,5 +183,6 @@ mod row;
 mod span;
 mod text;
 
-// Re-export the core crate to use the types in macros
+// Re-export the core and widgets crates to use the types in macros
 pub use ratatui_core;
+pub use ratatui_widgets;
