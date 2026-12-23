@@ -1437,7 +1437,7 @@ dependencies = [
  "socket2",
  "tokio",
  "tower-service",
- "tracing 0.1.44",
+ "tracing 0.1.45",
 ]
 
 [[package]]
@@ -2191,7 +2191,7 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "url",
  "web-time",
 ]
@@ -2639,7 +2639,7 @@ dependencies = [
  "socket2",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "web-time",
 ]
 
@@ -2662,7 +2662,7 @@ dependencies = [
  "slab",
  "thiserror 2.0.21",
  "tinyvec",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "web-time",
 ]
 
@@ -2676,7 +2676,7 @@ dependencies = [
  "libc",
  "once_cell",
  "socket2",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "windows-sys 0.61.2",
 ]
 
@@ -4016,7 +4016,7 @@ dependencies = [
  "tokio-util",
  "tower-layer",
  "tower-service",
- "tracing 0.1.44",
+ "tracing 0.1.45",
 ]
 
 [[package]]
@@ -4034,7 +4034,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "url",
 ]
 
@@ -4057,16 +4057,16 @@ dependencies = [
  "color-eyre",
  "crossterm 0.29.0",
  "ratatui",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "tracing-appender",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -4089,13 +4089,13 @@ dependencies = [
 
 [[package]]
 name = "tracing-attributes"
-version = "0.1.31"
+version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4114,7 +4114,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b1581020d7a273442f5b45074a6a57d5757ad0a47dac0e9f0bd57b81936f3db"
 dependencies = [
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "tracing-subscriber",
 ]
 
@@ -4142,7 +4142,7 @@ dependencies = [
  "sharded-slab",
  "smallvec",
  "thread_local",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "tracing-core",
  "tracing-log",
 ]
@@ -4985,7 +4985,7 @@ dependencies = [
  "clap-verbosity-flag",
  "color-eyre",
  "duct",
- "tracing 0.1.44",
+ "tracing 0.1.45",
  "tracing-subscriber",
 ]
 
