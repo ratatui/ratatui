@@ -220,6 +220,8 @@ impl ColorsWidget {
         if self.colors.len() == height && self.colors[0].len() == width {
             return;
         }
+        let terminal = detect_terminal::detect();
+        let is_true_color = terminal.color.support.is_true_color();
         self.colors = Vec::with_capacity(height);
         for y in 0..height {
             let mut row = Vec::with_capacity(width);
@@ -230,7 +232,13 @@ impl ColorsWidget {
                 let color = Okhsv::new(hue, saturation, value);
                 let color = Srgb::<f32>::from_color_unclamped(color);
                 let color: Srgb<u8> = color.into_format();
-                let color = Color::Rgb(color.red, color.green, color.blue);
+                let (red, green, blue) = color.into_components();
+                let color = if is_true_color {
+                    Color::Rgb(red, green, blue)
+                } else {
+                    let nearest = anstyle_lossy::rgb_to_xterm((red, green, blue).into());
+                    Color::Indexed(nearest.index())
+                };
                 row.push(color);
             }
             self.colors.push(row);

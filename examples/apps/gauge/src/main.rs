@@ -18,10 +18,8 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Gauge, Padding, Paragraph, Widget};
 
-// Colors are resolved once at startup. On terminals that don't support 24-bit color
-// (e.g. Apple Terminal.app before build 465) the truecolor tailwind palette looks bad,
-// so we fall back to 4-bit/indexed colors. See issue #1972.
-static THEME: LazyLock<Theme> = LazyLock::new(Theme::new);
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
 
 #[derive(Debug, Default, Clone, Copy)]
 struct App {
@@ -191,7 +189,6 @@ fn title_block(title: &str) -> Block<'_> {
         .fg(THEME.custom_label)
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 struct Theme {
     gauge1: Color,
     gauge2: Color,
@@ -201,48 +198,33 @@ struct Theme {
 }
 
 impl Theme {
-    fn new() -> Self {
-        use tailwind::{BLUE, GREEN, ORANGE, RED, SLATE};
-
-        let is_true_color = Self::is_true_color_supported();
-        let color = |true_color, ansi_color| {
-            if is_true_color {
-                true_color
-            } else {
-                ansi_color
-            }
-        };
-
-        // The fallbacks are 4-bit/indexed colors chosen to read reasonably on
-        // pre-truecolor terminals. Tune these on a real pre-Tahoe Terminal.app.
-        Self {
-            gauge1: color(RED.c800, Color::Red),
-            gauge2: color(GREEN.c800, Color::Green),
-            gauge3: color(BLUE.c800, Color::Blue),
-            gauge4: color(ORANGE.c800, Color::Indexed(208)),
-            custom_label: color(SLATE.c200, Color::Gray),
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
         }
     }
 
-    // Checks whether truecolor (24-bit color) is supported in the current terminal.
-    //
-    // Terminals known *not* to support truecolor:
-    // - Apple Terminal.app: all versions before 2.15 (build 465)
-    //
-    // Environment variables used:
-    // - "TERM_PROGRAM": identifies the terminal application in use
-    // - "TERM_PROGRAM_VERSION": version number of that terminal application
-    fn is_true_color_supported() -> bool {
-        let term = std::env::var("TERM_PROGRAM").unwrap_or_default();
-        if term == "Apple_Terminal" {
-            let term_v = std::env::var("TERM_PROGRAM_VERSION")
-                .unwrap_or_default()
-                .parse()
-                .unwrap_or(0);
-            if term_v < 465 {
-                return false;
-            }
-        }
-        true
-    }
+    /// RGB colors from the Tailwind palette.
+    const TRUE_COLOR: Self = Self {
+        gauge1: tailwind::RED.c800,
+        gauge2: tailwind::GREEN.c800,
+        gauge3: tailwind::BLUE.c800,
+        gauge4: tailwind::ORANGE.c800,
+        custom_label: tailwind::SLATE.c200,
+    };
+
+    /// Similar ANSI and indexed colors.
+    const INDEXED: Self = Self {
+        gauge1: Color::Red,
+        gauge2: Color::Green,
+        gauge3: Color::Blue,
+        gauge4: Color::Indexed(208),
+        custom_label: Color::Gray,
+    };
 }

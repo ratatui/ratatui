@@ -8,6 +8,8 @@
 //! [`latest`]: https://github.com/ratatui/ratatui/tree/latest
 //! [`BarChart`]: https://docs.rs/ratatui/latest/ratatui/widgets/struct.BarChart.html
 
+use std::sync::LazyLock;
+
 use color_eyre::Result;
 use crossterm::event;
 use rand::{RngExt, rng};
@@ -16,6 +18,12 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Bar, BarChart, BarGroup};
+
+/// Whether the terminal is known to support RGB colors.
+static TRUE_COLOR: LazyLock<bool> = LazyLock::new(|| {
+    let terminal = detect_terminal::detect();
+    terminal.color.support.is_true_color()
+});
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -62,7 +70,12 @@ fn vertical_bar(hour: usize, temperature: &u8) -> Bar<'_> {
 
 /// create a yellow to red value based on the value (50-90)
 fn temperature_style(value: u8) -> Style {
-    let green = (255.0 * (1.0 - f64::from(value - 50) / 40.0)) as u8;
-    let color = Color::Rgb(255, green, 0);
+    let yellowness = 1.0 - f64::from(value - 50) / 40.0;
+    let color = if *TRUE_COLOR {
+        Color::Rgb(255, (255.0 * yellowness) as u8, 0)
+    } else {
+        // 196 is red, and each step of 6 adds more green up to yellow at 226
+        Color::Indexed(196 + 6 * (5.0 * yellowness).round() as u8)
+    };
     Style::new().fg(color)
 }

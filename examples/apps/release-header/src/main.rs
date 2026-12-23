@@ -12,6 +12,7 @@
 
 use std::io::stdout;
 use std::iter::zip;
+use std::sync::LazyLock;
 
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::crossterm::{event, execute};
@@ -38,9 +39,46 @@ const BACKENDS: [&str; 4] = [
     "> ratatui-termwiz",
 ];
 
-const FG_COLOR: Color = Color::Rgb(246, 214, 187); // #F6D6BB
-const BG_COLOR: Color = Color::Rgb(20, 20, 50); // #141432
-const MENU_BORDER_COLOR: Color = Color::Rgb(255, 255, 160); // #FFFFA0
+/// The colors to use, chosen once based on what the terminal supports.
+static THEME: LazyLock<Theme> = LazyLock::new(Theme::detect);
+
+struct Theme {
+    fg: Color,
+    bg: Color,
+    menu_border: Color,
+    /// Returns the color of a letter's shadow in the given row of the logo.
+    shadow: fn(&Rainbow, usize) -> Color,
+}
+
+impl Theme {
+    /// Returns the theme for the current terminal.
+    ///
+    /// Falls back to indexed colors unless the terminal is known to support RGB colors.
+    fn detect() -> Self {
+        let terminal = detect_terminal::detect();
+        if terminal.color.support.is_true_color() {
+            Self::TRUE_COLOR
+        } else {
+            Self::INDEXED
+        }
+    }
+
+    /// RGB colors.
+    const TRUE_COLOR: Self = Self {
+        fg: Color::Rgb(246, 214, 187),          // #F6D6BB
+        bg: Color::Rgb(20, 20, 50),             // #141432
+        menu_border: Color::Rgb(255, 255, 160), // #FFFFA0
+        shadow: Rainbow::gradient_color,
+    };
+
+    /// Similar colors from the 256-color palette.
+    const INDEXED: Self = Self {
+        fg: Color::Indexed(223),
+        bg: Color::Indexed(17),
+        menu_border: Color::Indexed(229),
+        shadow: Rainbow::indexed_gradient_color,
+    };
+}
 
 enum Rainbow {
     Red,
@@ -74,7 +112,7 @@ fn run(mut terminal: DefaultTerminal) -> color_eyre::Result<()> {
 
 fn render(frame: &mut Frame) {
     let area = frame.area();
-    frame.buffer_mut().set_style(area, (FG_COLOR, BG_COLOR));
+    frame.buffer_mut().set_style(area, (THEME.fg, THEME.bg));
 
     let logo_width = 29;
     let menu_width = 23;
@@ -100,14 +138,14 @@ fn render_logo(frame: &mut Frame, area: Rect) {
     let letter_layout = Layout::horizontal(Constraint::from_lengths([5, 4, 4, 4, 4, 5, 1]));
     for (row_index, row) in shadow_area.rows().enumerate() {
         for (rainbow, letter_area) in zip(Rainbow::ROYGBIV, row.layout_vec(&letter_layout)) {
-            let color = rainbow.gradient_color(row_index);
+            let color = (THEME.shadow)(&rainbow, row_index);
             frame.render_widget(Block::new().style(color), letter_area);
         }
         // Render the Ratatui logo truncated.
         frame.render_widget(RatatuiLogo::small(), row);
     }
 
-    frame.render_widget(Block::new().style(FG_COLOR), logo_area);
+    frame.render_widget(Block::new().style(THEME.fg), logo_area);
     frame.render_widget(RatatuiLogo::small(), logo_area);
     frame.render_widget(format!("v{SEMVER} \"{RELEASE_NAME}\"").dim(), version_area);
 }
@@ -145,6 +183,20 @@ impl Rainbow {
         };
         Color::Rgb(r, g, b)
     }
+
+    /// Similar gradients from the 256-color palette.
+    const fn indexed_gradient_color(&self, row: usize) -> Color {
+        let gradient = match self {
+            Self::Red => [54, 54, 53, 89, 125, 167],
+            Self::Orange => [54, 54, 53, 94, 130, 173],
+            Self::Yellow => [54, 54, 59, 100, 142, 185],
+            Self::Green => [18, 18, 23, 29, 35, 77],
+            Self::Blue => [18, 18, 19, 20, 26, 69],
+            Self::Indigo => [54, 54, 55, 55, 61, 104],
+            Self::Violet => [54, 54, 53, 90, 133, 176],
+        };
+        Color::Indexed(gradient[row])
+    }
 }
 
 fn render_menu(frame: &mut Frame, area: Rect) {
@@ -162,7 +214,7 @@ fn render_menu(frame: &mut Frame, area: Rect) {
 fn render_menu_block(frame: &mut Frame, area: Rect, title: &str, menu_items: &[&str]) {
     let menu_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(MENU_BORDER_COLOR)
+        .border_style(THEME.menu_border)
         .padding(Padding::horizontal(1))
         .merge_borders(MergeStrategy::Fuzzy)
         .title(title);

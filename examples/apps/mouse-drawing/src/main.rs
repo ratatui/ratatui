@@ -63,7 +63,7 @@ impl MouseDrawingApp {
         }
         match key.code {
             KeyCode::Char(' ') => {
-                self.current_color = Color::Rgb(rand::random(), rand::random(), rand::random());
+                self.current_color = random_color();
             }
             KeyCode::Char('q') | KeyCode::Esc => self.should_exit = true,
             _ => {}
@@ -114,5 +114,15 @@ impl MouseDrawingApp {
             let area = Rect::from((position, Size::new(1, 1))).clamp(frame.area());
             frame.render_widget("╳".bg(self.current_color), area);
         }
+    }
+}
+
+/// Returns a random RGB color, or indexed color unless the terminal is known to support RGB colors.
+fn random_color() -> Color {
+    let terminal = detect_terminal::detect();
+    if terminal.color.support.is_true_color() {
+        Color::Rgb(rand::random(), rand::random(), rand::random())
+    } else {
+        Color::Indexed(rand::random())
     }
 }
