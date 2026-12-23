@@ -1,4 +1,4 @@
-//! Property tests for `ratatui-core` and `ratatui-widgets`.
+//! Property tests for `ratatui-core`, `ratatui-widgets` and `ratatui-calendar`.
 //!
 //! Each test draws many generated widgets, using sizes, positions and text that often sit right at
 //! a limit such as `u16::MAX`. [`rules`] has the rules every widget must follow, and

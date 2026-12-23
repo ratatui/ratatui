@@ -28,6 +28,35 @@ pub fn index() -> impl Strategy<Value = usize> {
     ]
 }
 
+/// A way to change which row of a list or table is selected.
+#[derive(Debug, Clone, Copy)]
+pub enum Navigation {
+    Select(Option<usize>),
+    Next,
+    Previous,
+    First,
+    Last,
+    ScrollDown(u16),
+    ScrollUp(u16),
+}
+
+pub fn navigation() -> impl Strategy<Value = Navigation> {
+    prop_oneof![
+        option::of(index()).prop_map(Navigation::Select),
+        Just(Navigation::Next),
+        Just(Navigation::Previous),
+        Just(Navigation::First),
+        Just(Navigation::Last),
+        size().prop_map(Navigation::ScrollDown),
+        size().prop_map(Navigation::ScrollUp),
+    ]
+}
+
+/// The heights of a few rows, each tall enough to see.
+pub fn row_heights() -> impl Strategy<Value = Vec<u16>> {
+    vec(1..=3_u16, 0..=8)
+}
+
 /// A value to show in a chart.
 pub fn value() -> impl Strategy<Value = u64> {
     prop_oneof![

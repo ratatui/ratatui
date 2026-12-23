@@ -1,5 +1,6 @@
 use proptest::prelude::*;
-use ratatui_core::text::Span;
+use proptest::sample::select;
+use ratatui_core::text::{Masked, Span, Text};
 use ratatui_core::widgets::Widget;
 
 use crate::config;
@@ -18,6 +19,16 @@ proptest! {
     #[test]
     fn line_draws_correctly(line in line(), placement in placement()) {
         assert_draws_correctly(placement, |area, buffer| (&line).render(area, buffer));
+    }
+
+    #[test]
+    fn masked_draws_correctly(
+        content in string(),
+        mask in select(vec!['*', '界', '\n']),
+        placement in placement(),
+    ) {
+        let text = Text::from(Masked::new(content, mask));
+        assert_draws_correctly(placement, |area, buffer| (&text).render(area, buffer));
     }
 
     #[test]

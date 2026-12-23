@@ -2905,7 +2905,9 @@ dependencies = [
 name = "ratatui-proptest"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "proptest",
+ "ratatui-calendar",
  "ratatui-core",
  "ratatui-widgets",
 ]

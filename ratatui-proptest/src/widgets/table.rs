@@ -1,12 +1,16 @@
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
+use ratatui_core::buffer::Buffer;
+use ratatui_core::layout::{Constraint, Rect};
 use ratatui_core::widgets::StatefulWidget;
 use ratatui_widgets::table::{Cell, Row, Table, TableState};
 
 use crate::config;
 use crate::rules::assert_stays_in_area;
-use crate::strategies::{block, constraint, flex, index, placement, size, text};
+use crate::strategies::{
+    Navigation, block, constraint, flex, index, navigation, placement, row_heights, size, text,
+};
 
 fn row() -> impl Strategy<Value = Row<'static>> {
     let cell = (text(), 0..=4_u16).prop_map(|(text, span)| Cell::new(text).column_span(span));
@@ -51,6 +55,18 @@ fn table_state() -> impl Strategy<Value = TableState> {
     })
 }
 
+fn navigate(state: &mut TableState, navigation: Navigation) {
+    match navigation {
+        Navigation::Select(index) => state.select(index),
+        Navigation::Next => state.select_next(),
+        Navigation::Previous => state.select_previous(),
+        Navigation::First => state.select_first(),
+        Navigation::Last => state.select_last(),
+        Navigation::ScrollDown(amount) => state.scroll_down_by(amount),
+        Navigation::ScrollUp(amount) => state.scroll_up_by(amount),
+    }
+}
+
 proptest! {
     #![proptest_config(config())]
 
@@ -61,5 +77,29 @@ proptest! {
         assert_stays_in_area(placement, |area, buffer| {
             (&table).render(area, buffer, &mut state.clone());
         });
+    }
+
+    /// The selected row exists and is on screen, however it was selected and however tall the
+    /// table is each time it's drawn. The table is always tall enough for the tallest row.
+    #[test]
+    fn selection_is_visible(
+        heights in row_heights(),
+        steps in vec((navigation(), 3..=10_u16), 1..=4),
+    ) {
+        let rows = heights.iter().map(|&height| Row::new(["row"]).height(height));
+        let table = Table::new(rows, [Constraint::Fill(1)]).highlight_symbol(">");
+        let mut state = TableState::new();
+        for (navigation, height) in steps {
+            navigate(&mut state, navigation);
+
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 5, height));
+            (&table).render(buffer.area, &mut buffer, &mut state);
+
+            if let Some(selected) = state.selected() {
+                prop_assert!(selected < heights.len());
+                let is_visible = buffer.content.iter().any(|cell| cell.symbol() == ">");
+                prop_assert!(is_visible, "{:?} is not visible\n{:?}", state, buffer);
+            }
+        }
     }
 }
