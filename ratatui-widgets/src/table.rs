@@ -879,7 +879,7 @@ impl Table<'_> {
         let (start_index, end_index) = self.visible_rows(state, area);
         state.offset = start_index;
 
-        let mut y_offset = 0;
+        let mut y = area.y;
 
         let mut selected_row_area = None;
         for (i, row) in self
@@ -889,12 +889,8 @@ impl Table<'_> {
             .skip(start_index)
             .take(end_index - start_index)
         {
-            let y = area
-                .y
-                .saturating_add(y_offset)
-                .saturating_add(row.top_margin);
-            let height = row.height.min(area.bottom().saturating_sub(y));
-            let row_area = Rect { y, height, ..area };
+            let row_top = y.saturating_add(row.top_margin);
+            let row_area = Rect::new(area.x, row_top, area.width, row.height).intersection(area);
             buf.set_style(row_area, row.style);
 
             let is_selected = state.selected.is_some_and(|index| index == i);
@@ -905,16 +901,15 @@ impl Table<'_> {
             if is_selected {
                 selected_row_area = Some(row_area);
             }
-            y_offset = y_offset.saturating_add(row.height_with_margin());
+            y = y.saturating_add(row.height_with_margin());
         }
 
         let selected_column_area = state.selected_column.and_then(|s| {
             // The selection is clamped by the column count. Since a user can manually specify an
             // incorrect number of widths, we should use panic free methods.
-            columns_widths.get(s).map(|cell_area| {
-                let x = area.x.saturating_add(cell_area.x);
-                let width = cell_area.width.min(area.right().saturating_sub(x));
-                Rect { x, width, ..area }
+            columns_widths.get(s).map(|column| {
+                let x = area.x.saturating_add(column.x);
+                Rect::new(x, area.y, column.width, area.height).intersection(area)
             })
         });
 
@@ -955,9 +950,8 @@ impl Table<'_> {
                 self.column_spacing,
             ) {
                 let new_x = row_area.x.saturating_add(cell_area.x);
-                let width = cell_area.width.min(row_area.right().saturating_sub(new_x));
-                let area_to_render = Rect::new(new_x, row_area.y, width, row_area.height);
-                current_cell.render(area_to_render, buf);
+                let area_to_render = Rect::new(new_x, row_area.y, cell_area.width, row_area.height);
+                current_cell.render(area_to_render.intersection(row_area), buf);
             }
         }
     }
@@ -1003,16 +997,13 @@ impl Table<'_> {
             return None;
         }
         let first = column_widths_iterator.next()?;
-        let (n_columns_taken, all_columns_width) = column_widths_iterator
+        let width = column_widths_iterator
             .take((cell_column_span - 1).into())
-            .fold((1u16, first.width), |(count, width), next_column| {
-                (
-                    count.saturating_add(1),
-                    width.saturating_add(next_column.width),
-                )
+            .fold(first.width, |width, column| {
+                width
+                    .saturating_add(column_spacing)
+                    .saturating_add(column.width)
             });
-        let spacing = (n_columns_taken - 1).saturating_mul(column_spacing);
-        let width = all_columns_width.saturating_add(spacing);
         Some(Rect::new(first.x, first.y, width, 1))
     }
 
@@ -1035,31 +1026,33 @@ impl Table<'_> {
             start = start.min(selected);
         }
 
-        let area_height = usize::from(area.height);
         let mut end = start;
-        let mut height = 0usize;
+        let mut height = 0_u16;
 
         for item in self.rows.iter().skip(start) {
-            if height.saturating_add(usize::from(item.height)) > area_height {
+            if height.saturating_add(item.height) > area.height {
                 break;
             }
-            height = height.saturating_add(usize::from(item.height_with_margin()));
+            height = height.saturating_add(item.height_with_margin());
             end += 1;
         }
 
         if let Some(selected) = state.selected {
             let selected = selected.min(last_row);
 
-            let index_to_display =
-                self.apply_scroll_padding_to_selected_index(selected, area_height, start, end);
+            let index_to_display = self.apply_scroll_padding_to_selected_index(
+                selected,
+                area.height as usize,
+                start,
+                end,
+            );
 
             // scroll down until the target index is visible
             while index_to_display >= end {
-                height = height.saturating_add(usize::from(self.rows[end].height_with_margin()));
+                height = height.saturating_add(self.rows[end].height_with_margin());
                 end += 1;
-                while height > area_height {
-                    height =
-                        height.saturating_sub(usize::from(self.rows[start].height_with_margin()));
+                while height > area.height {
+                    height = height.saturating_sub(self.rows[start].height_with_margin());
                     start += 1;
                 }
             }
@@ -1067,17 +1060,16 @@ impl Table<'_> {
             // scroll up until the target index is visible
             while index_to_display < start {
                 start -= 1;
-                height = height.saturating_add(usize::from(self.rows[start].height_with_margin()));
-                while height > area_height {
+                height = height.saturating_add(self.rows[start].height_with_margin());
+                while height > area.height {
                     end -= 1;
-                    height =
-                        height.saturating_sub(usize::from(self.rows[end].height_with_margin()));
+                    height = height.saturating_sub(self.rows[end].height_with_margin());
                 }
             }
         }
 
         // Include a partial row if there is space
-        if height < area_height && end < self.rows.len() {
+        if height < area.height && end < self.rows.len() {
             end += 1;
         }
 
@@ -3146,87 +3138,26 @@ mod tests {
         assert_ne!(buf, Buffer::empty(area));
     }
 
-    #[test]
-    fn render_row_with_max_height_at_nonzero_y() {
-        let area = Rect::new(0, 1, 5, 2);
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [Row::new(["hello"]).height(u16::MAX)],
-            [Constraint::Length(5)],
-        );
-        Widget::render(table, area, &mut buf);
-        let mut expected = Buffer::empty(area);
-        expected.set_string(0, 1, "hello", Style::default());
-        assert_eq!(buf, expected);
+    #[rstest]
+    #[case::max_height([Row::new(["a"]).height(u16::MAX), Row::new(["b"])], ["a", " "])]
+    #[case::max_height_on_partial_row([Row::new(["a"]), Row::new(["b"]).height(u16::MAX)], ["a", "b"])]
+    #[case::max_top_margin([Row::new(["a"]).top_margin(u16::MAX), Row::new(["b"])], [" ", " "])]
+    #[case::max_bottom_margin([Row::new(["a"]).bottom_margin(u16::MAX), Row::new(["b"])], ["a", " "])]
+    #[case::max_bottom_margin_on_second_row([Row::new(["a"]), Row::new(["b"]).bottom_margin(u16::MAX)], ["a", "b"])]
+    fn extreme_row_sizes(#[case] rows: [Row; 2], #[case] expected: [&str; 2]) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 3));
+        let table = Table::new(rows, [1]);
+        Widget::render(table, Rect::new(0, 1, 1, 2), &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines([" ", expected[0], expected[1]]));
     }
 
     #[test]
-    fn render_row_with_max_top_margin_at_nonzero_y() {
-        let area = Rect::new(0, 1, 5, 2);
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [Row::new(["hello"]).top_margin(u16::MAX)],
-            [Constraint::Length(5)],
-        );
-        Widget::render(table, area, &mut buf);
-        assert_eq!(buf, Buffer::empty(area));
-    }
-
-    #[test]
-    fn render_partial_row_with_max_height() {
-        let area = Rect::new(0, 0, 5, 2);
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [Row::new(["row0"]), Row::new(["row1"]).height(u16::MAX)],
-            [Constraint::Length(5)],
-        );
-        Widget::render(table, area, &mut buf);
-        assert_eq!(buf, Buffer::with_lines(["row0 ", "row1 "]));
-    }
-
-    #[test]
-    fn render_rows_with_large_bottom_margins() {
-        let area = Rect::new(0, 0, 5, 3);
-
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [
-                Row::new(["row0"]).bottom_margin(u16::MAX - 1),
-                Row::new(["row1"]),
-            ],
-            [Constraint::Length(5)],
-        );
-        Widget::render(table, area, &mut buf);
-        assert_eq!(buf, Buffer::with_lines(["row0 ", "     ", "     "]));
-
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [
-                Row::new(["row0"]).bottom_margin(1),
-                Row::new(["row1"]).bottom_margin(u16::MAX),
-                Row::new(["row2"]),
-            ],
-            [Constraint::Length(5)],
-        );
-        Widget::render(table, area, &mut buf);
-        assert_eq!(buf, Buffer::with_lines(["row0 ", "     ", "row1 "]));
-    }
-
-    #[test]
-    fn render_column_span_with_large_column_spacing() {
-        let area = Rect::new(0, 0, 5, 1);
-        let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [Row::new([Cell::new("hello").column_span(3)])],
-            [
-                Constraint::Length(5),
-                Constraint::Length(5),
-                Constraint::Length(5),
-            ],
-        )
-        .column_spacing(u16::MAX);
-        Widget::render(table, area, &mut buf);
-        assert_eq!(buf, Buffer::with_lines(["hello"]));
+    fn tall_row_stays_inside_table() {
+        let mut buffer = Buffer::with_lines(["x", "x", "x"]);
+        let row = Row::new(["a\nb\nc"]).height(3);
+        let table = Table::new([row], [1]);
+        Widget::render(table, Rect::new(0, 0, 1, 2), &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(["a", "b", "x"]));
     }
 
     #[test]
@@ -3240,16 +3171,62 @@ mod tests {
         assert_eq!(area, Some(Rect::new(0, 0, u16::MAX, 1)));
     }
 
+    #[rstest]
+    fn column_span_stays_inside_table(#[values(8, u16::MAX)] spacing: u16) {
+        let mut buffer = Buffer::with_lines(["xxxxxxxxxx"]);
+        let row = Row::new([Cell::new("ABCDEFGHIJ").column_span(2)]);
+        let table = Table::new([row], [3; 2]).column_spacing(spacing);
+        Widget::render(table, Rect::new(0, 0, 5, 1), &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(["ABCDExxxxx"]));
+    }
+
+    #[rstest]
+    #[case::bottom_margin_may_be_cut_off([Row::new(["a"]).height(2), Row::new(["b"]).height(2).bottom_margin(1)], 0)]
+    #[case::row_may_not_be_cut_off([Row::new(["a"]).height(3), Row::new(["b"]).height(2)], 1)]
+    fn scrolls_only_when_selected_row_does_not_fit(#[case] rows: [Row; 2], #[case] offset: usize) {
+        let table = Table::new(rows, [1]);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 4));
+        let mut state = TableState::new().with_selected(1);
+        StatefulWidget::render(table, buffer.area, &mut buffer, &mut state);
+        assert_eq!(state.offset(), offset);
+    }
+
     #[test]
-    fn render_column_span_does_not_exceed_table_area() {
-        let mut buf = Buffer::filled(Rect::new(0, 0, 10, 1), ratatui_core::buffer::Cell::new("x"));
-        let table = Table::new(
-            [Row::new([Cell::new("ABCDEFGHIJ").column_span(2)])],
-            [Constraint::Length(3), Constraint::Length(3)],
-        )
-        .column_spacing(8);
-        Widget::render(table, Rect::new(0, 0, 5, 1), &mut buf);
-        assert_eq!(buf, Buffer::with_lines(["ABCDExxxxx"]));
+    fn row_margins_inside_border() {
+        let rows = [
+            Row::new(["a"]).top_margin(1),
+            Row::new(["b"]).bottom_margin(1),
+            Row::new(["c"]).top_margin(1),
+        ];
+        let table = Table::new(rows, [3]).block(Block::bordered());
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 8));
+        Widget::render(table, buffer.area, &mut buffer);
+        let expected = [
+            "┌───┐",
+            "│   │",
+            "│a  │",
+            "│b  │",
+            "│   │",
+            "│   │",
+            "│c  │",
+            "└───┘",
+        ];
+        assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
+    #[test]
+    fn column_highlight_inside_border() {
+        let rows = [Row::new(["a", "b"])];
+        let table = Table::new(rows, [1; 2])
+            .block(Block::bordered())
+            .column_highlight_style(Style::new().red());
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 4));
+        let mut state = TableState::new().with_selected_column(1);
+        StatefulWidget::render(table, buffer.area, &mut buffer, &mut state);
+
+        let mut expected = Buffer::with_lines(["┌───┐", "│a b│", "│   │", "└───┘"]);
+        expected.set_style(Rect::new(3, 1, 1, 2), Style::new().red());
+        assert_eq!(buffer, expected);
     }
 
     #[test]
@@ -3257,8 +3234,8 @@ mod tests {
         let area = Rect::new(0, 0, 5, 1);
         let mut buf = Buffer::empty(area);
         let symbol = ">".repeat(usize::from(u16::MAX) + 1);
-        let table =
-            Table::new([Row::new(["row0"])], [Constraint::Length(5)]).highlight_symbol(symbol);
+        let rows = [Row::new(["row0"])];
+        let table = Table::new(rows, [5]).highlight_symbol(symbol);
         let mut state = TableState::new().with_selected(0);
         StatefulWidget::render(table, area, &mut buf, &mut state);
         assert_eq!(buf, Buffer::with_lines([">>>>>"]));
@@ -3268,10 +3245,8 @@ mod tests {
     fn render_table_near_u16_max_coordinates() {
         let area = Rect::new(u16::MAX - 5, u16::MAX - 2, 5, 2);
         let mut buf = Buffer::empty(area);
-        let table = Table::new(
-            [Row::new(["ab", "cd"]).height(u16::MAX)],
-            [Constraint::Length(2), Constraint::Length(2)],
-        );
+        let rows = [Row::new(["ab", "cd"]).height(u16::MAX)];
+        let table = Table::new(rows, [2, 2]);
         let mut state = TableState::new().with_selected_cell((0, 1));
         StatefulWidget::render(table, area, &mut buf, &mut state);
         let mut expected = Buffer::empty(area);
