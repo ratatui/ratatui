@@ -149,7 +149,9 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
                 // so the main loop does not emit a spurious EMPTY write over it.
                 let cell_width = self.next[j].cell_width().max(1) as usize;
                 *next_index += cell_width;
-                *end = (*end).max(*next_index).min(len);
+                if deferred_leading_cell.is_none() {
+                    *end = (*end).max(*next_index).min(len);
+                }
 
                 let prev_symbol = if j < self.covered {
                     Cell::EMPTY.symbol()
@@ -159,6 +161,10 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
                 if !is_skip(&self.next[j])
                     && (*force || j < self.forced_covered || prev_symbol != self.next[j].symbol())
                 {
+                    if *next_index > *end {
+                        // Redrawing the leading cell will blank the rest of this wide cell.
+                        self.forced_covered = self.forced_covered.max(*next_index);
+                    }
                     emit = Some((j, cell_width));
                     break;
                 }
@@ -322,7 +328,7 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
     use crate::layout::Rect;
-    use crate::style::Color;
+    use crate::style::{Color, Style};
 
     #[test]
     fn empty_buffers_yield_no_diffs() {
@@ -825,6 +831,30 @@ mod tests {
                 .any(|(x, y, cell)| *x == 1 && *y == 0 && cell.symbol() == "好"),
             "'好' at col 1 must be emitted; got {diff:?}"
         );
+    }
+
+    /// Column 1 is refreshed before the glyph to its left is redrawn. It holds a hidden wide glyph
+    /// that also covers column 2, so the `x` there has to be drawn again afterwards.
+    #[rstest]
+    #[case::style_change("あ", Style::new().bg(Color::Blue))]
+    #[case::uncertain_width("❤️", Style::new())]
+    fn hidden_wide_glyph_in_trailing_cell_repaints_next_column(
+        #[case] glyph: &'static str,
+        #[case] style: Style,
+    ) {
+        let area = Rect::new(0, 0, 3, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "あx", Style::new().bg(Color::Red));
+        let mut next = prev.clone();
+        next[(0, 0)] = Cell::new(glyph);
+        next[(0, 0)].set_style(style);
+        next[(1, 0)].set_symbol("界");
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next)
+            .map(|(x, _, cell)| (x, cell.symbol()))
+            .collect();
+
+        assert_eq!(diff, [(1, "界"), (0, glyph), (2, "x")]);
     }
 
     /// Regression for <https://github.com/ratatui/ratatui/issues/2695> (introduced by #2587):
