@@ -724,25 +724,23 @@ mod tests {
         assert_ne!(buf, Buffer::empty(area));
     }
 
+    /// The line starts one column after the label. When the label fills the width of a gauge that
+    /// ends at `u16::MAX`, that column is past the largest coordinate.
     #[rstest]
-    #[case::default_label(None, 0.5, " 50%")]
-    #[case::truncated_label(Some("hello"), 0.5, "hell")]
-    #[case::short_label_with_line(Some("ab"), 1.0, "ab ─")]
-    fn render_line_gauge_near_u16_max_does_not_overflow(
-        #[case] label: Option<&str>,
-        #[case] ratio: f64,
-        #[case] expected_row: &str,
-    ) {
+    #[case::room_for_line("ab", "ab ─")]
+    #[case::room_for_gap_only("abc", "abc ")]
+    #[case::exact_fit("abcd", "abcd")]
+    #[case::truncated("abcde", "abcd")]
+    fn line_gauge_label_near_u16_max(#[case] label: &str, #[case] expected_row: &str) {
         let area = Rect::new(u16::MAX - 4, 0, 4, 1);
-        let mut buf = Buffer::empty(area);
-        let mut widget = LineGauge::default().ratio(ratio);
-        if let Some(label) = label {
-            widget = widget.label(label);
-        }
-        widget.render(area, &mut buf);
+        let mut buffer = Buffer::empty(area);
+        LineGauge::default()
+            .label(label)
+            .ratio(1.0)
+            .render(area, &mut buffer);
 
         let mut expected = Buffer::empty(area);
-        expected.set_string(area.x, area.y, expected_row, Style::default());
-        assert_eq!(buf, expected);
+        expected.set_string(area.x, area.y, expected_row, Style::new());
+        assert_eq!(buffer, expected);
     }
 }
