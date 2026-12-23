@@ -21,11 +21,6 @@ updates:
         patterns: ["*"]
     # Keep the queue bounded when grouped updates still produce follow-up PRs.
     open-pull-requests-limit: 3
-    # For Cargo, leave the manifest requirement alone when it already admits
-    # the new release. For example, a requirement like `0.2.0` already allows
-    # compatible `0.2.x` updates, so Dependabot can update the lockfile without
-    # rewriting the manifest to `0.2.1`.
-    versioning-strategy: increase-if-necessary
   # Maintain dependencies for GitHub Actions
   - package-ecosystem: github-actions
     directory: "/"
