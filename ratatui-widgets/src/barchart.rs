@@ -553,6 +553,7 @@ impl BarChart<'_> {
 
         // print all visible bars, label and values
         let mut bar_y = bars_area.top();
+        let mut label_y = bar_y;
         for (ticks_vec, group) in group_ticks.into_iter().zip(self.data.iter()) {
             for (ticks, bar) in ticks_vec.into_iter().zip(group.bars.iter()) {
                 let bar_length = (ticks / 8) as u16;
@@ -590,14 +591,12 @@ impl BarChart<'_> {
                     self.bar_style,
                 );
 
-                bar_y = bar_y
-                    .saturating_add(self.bar_gap)
-                    .saturating_add(self.bar_width);
+                label_y = bar_y.saturating_add(self.bar_width);
+                bar_y = label_y.saturating_add(self.bar_gap);
             }
 
             // if group_gap is zero, then there is no place to print the group label
             // check also if the group label is still inside the visible area
-            let label_y = bar_y.saturating_sub(self.bar_gap);
             if self.group_gap > 0 && label_y < bars_area.bottom() {
                 let label_rect = Rect {
                     y: label_y,
@@ -1945,6 +1944,28 @@ mod tests {
         chart.render(buffer.area, &mut buffer);
 
         assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
+    /// The label goes right below the bar, even when the gap after the bar passes `u16::MAX`.
+    #[test]
+    fn horizontal_group_label_is_below_bar_with_huge_gap() {
+        let group = BarGroup::new([Bar::new(1).text_value("")]).label("G");
+        let chart = BarChart::grouped([group])
+            .direction(Direction::Horizontal)
+            .bar_gap(u16::MAX)
+            .group_gap(1);
+        let mut buffer = Buffer::empty(Rect::new(0, 5, 3, 3));
+
+        chart.render(buffer.area, &mut buffer);
+
+        #[rustfmt::skip]
+        let mut expected = Buffer::with_lines([
+            "███",
+            "G  ",
+            "   ",
+        ]);
+        expected.area.y = 5;
+        assert_eq!(buffer, expected);
     }
 
     /// A bar label 65,535 columns wide used to overflow the bars' x position.
