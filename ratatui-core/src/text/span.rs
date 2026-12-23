@@ -522,7 +522,7 @@ impl Widget for &Span<'_> {
             // multi-width graphemes must clear the cells of characters that are hidden by the
             // grapheme, otherwise the hidden characters will be re-rendered if the grapheme is
             // overwritten.
-            for x_hidden in (x + 1)..next_x {
+            for x_hidden in (x..next_x).skip(1) {
                 // it may seem odd that the style of the hidden cells are not set to the style of
                 // the grapheme, but this is how the existing buffer.set_span() method works.
                 buf[(x_hidden, y)].reset();
@@ -915,6 +915,7 @@ mod tests {
         #[rstest]
         #[case::narrow("abc", ["a", "b"])]
         #[case::wide("a😃", ["a", " "])]
+        #[case::zero_width("ab\u{200B}c", ["a", "b\u{200B}"])]
         fn render_truncates_at_max_right_edge(
             #[case] content: &str,
             #[case] expected: [&'static str; 2],
