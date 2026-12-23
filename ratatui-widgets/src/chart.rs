@@ -234,7 +234,7 @@ impl LegendPosition {
             }
             Self::Top => {
                 let x = (area.width - legend_width) / 2;
-                if area.left() + y_title_width > x {
+                if y_title_width > x {
                     (area.left() + x, area.top() + 1)
                 } else {
                     (area.left() + x, area.top())
@@ -1656,6 +1656,27 @@ mod tests {
             "   •  ",
             "•    X",
         ]);
+        assert_eq!(buffer, expected);
+    }
+
+    /// The legend moves down a row only when the y axis title needs the space, wherever the chart
+    /// is on the screen.
+    #[rstest]
+    #[case::left_of_screen(0)]
+    #[case::right_of_screen(50)]
+    fn top_legend_is_on_first_row(#[case] x: u16) {
+        let chart = Chart::new(vec![Dataset::default().name("Data")])
+            .legend_position(Some(LegendPosition::Top))
+            .hidden_legend_constraints((Constraint::Fill(1), Constraint::Fill(1)));
+        let mut buffer = Buffer::empty(Rect::new(x, 0, 20, 4));
+        chart.render(buffer.area, &mut buffer);
+        let mut expected = Buffer::with_lines([
+            "       ┌────┐       ",
+            "       │Data│       ",
+            "       └────┘       ",
+            "                    ",
+        ]);
+        expected.area.x = x;
         assert_eq!(buffer, expected);
     }
 
