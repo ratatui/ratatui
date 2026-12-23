@@ -54,10 +54,14 @@ fn print_report(message: &str) {
         "Run it again:\n  PROPTEST_CASES={cases} PROPTEST_RNG_SEED={rng_seed} \
         cargo test -p ratatui-proptest --lib {test}\n"
     );
-    eprintln!(
-        "To fix it, first add a failing unit test for this input next to the code at fault. See \
-        ratatui-proptest/src/lib.rs."
-    );
+    if message.starts_with("Test aborted: ") {
+        eprintln!("The test itself is at fault. Generate fewer inputs that it has to reject.");
+    } else {
+        eprintln!(
+            "To fix it, first add a failing unit test for this input next to the code at fault. \
+            See ratatui-proptest/src/lib.rs."
+        );
+    }
 }
 
 /// The lines of the backtrace that are in the code being tested, innermost first.
