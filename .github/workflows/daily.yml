@@ -62,11 +62,31 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.88.0"
 
+  # PRs always run the same cases. This runs more of them, with a new seed each day.
+  properties:
+    name: Search for Property Test Failures
+    if: ${{ github.repository_owner == 'ratatui' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Drawing that never finishes is one of the possible failures. Stop it here rather than with
+      # timeout-minutes, so that the job fails instead of being cancelled.
+      - run: timeout 30m cargo test --package ratatui-proptest
+        env:
+          PROPTEST_CASES: 10000
+          PROPTEST_RNG_SEED: ${{ github.run_id }}
+
   # Keeps one issue per check in sync with its result (see the script for details). This is a separate
   # job so that the token that can write issues never reaches the jobs that build and run code.
   report:
     name: Report ${{ matrix.title }}
-    needs: [beta, msrv]
+    needs: [beta, msrv, properties]
     # Only results from main describe the repository. A manual run on another branch must not open or
     # close the tracking issues.
     if: ${{ !cancelled() && github.repository_owner == 'ratatui' && github.ref == 'refs/heads/main' }}
@@ -85,6 +105,9 @@ jobs:
           - title: Daily check failed on MSRV (macOS or Windows)
             result: ${{ needs.msrv.result }}
             template: msrv.md
+          - title: Daily check failed on property tests
+            result: ${{ needs.properties.result }}
+            template: properties.md
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

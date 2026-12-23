@@ -181,6 +181,8 @@ fn test() -> Result<()> {
 
 /// Run lib tests for the workspace's default packages
 fn test_libs() -> Result<()> {
+    // This isn't published, so --ignore-private below skips it.
+    run_cargo(vec!["test", "--package", "ratatui-proptest"])?;
     run_cargo(vec![
         "hack",
         "--ignore-private", // exclude packages that are libraries
