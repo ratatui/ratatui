@@ -415,7 +415,8 @@ impl Grid for HalfBlockGrid {
 #[derive(Debug)]
 pub struct Painter<'a, 'b> {
     context: &'a mut Context<'b>,
-    /// Grid dots per canvas unit on each axis, or `None` when the bounds are empty or inverted.
+    /// Grid dots per canvas unit on each axis, or `None` when the bounds are empty, inverted or
+    /// too small to divide by.
     scale: Option<(f64, f64)>,
 }
 
@@ -514,8 +515,11 @@ impl<'a, 'b> From<&'a mut Context<'b>> for Painter<'a, 'b> {
         let (resolution_x, resolution_y) = context.grid.resolution();
         let width = context.x_bounds[1] - context.x_bounds[0];
         let height = context.y_bounds[1] - context.y_bounds[0];
-        let scale = (width > 0.0 && height > 0.0)
-            .then_some(((resolution_x - 1.0) / width, (resolution_y - 1.0) / height));
+        let scale_x = (resolution_x - 1.0) / width;
+        let scale_y = (resolution_y - 1.0) / height;
+        let has_area = width > 0.0 && height > 0.0;
+        let is_finite = scale_x.is_finite() && scale_y.is_finite();
+        let scale = (has_area && is_finite).then_some((scale_x, scale_y));
         Self { context, scale }
     }
 }
@@ -944,8 +948,12 @@ where
             .iter()
             .filter(|l| l.x >= left && l.x <= right && l.y <= top && l.y >= bottom)
         {
-            let x = ((label.x - left) * resolution.0 / width) as u16 + canvas_area.left();
-            let y = ((top - label.y) * resolution.1 / height) as u16 + canvas_area.top();
+            // Bounds near `f64::MAX` can make the products infinite, so keep the label in the
+            // canvas.
+            let x = ((label.x - left) * resolution.0 / width) as u16;
+            let y = ((top - label.y) * resolution.1 / height) as u16;
+            let x = canvas_area.left() + x.min(canvas_area.width - 1);
+            let y = canvas_area.top() + y.min(canvas_area.height - 1);
             buf.set_line(x, y, &label.line, canvas_area.right() - x);
         }
     }
@@ -958,6 +966,9 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    /// The smallest positive `f64`, about `5e-324`.
+    const SMALLEST_F64: f64 = f64::from_bits(1);
 
     #[rstest]
     #[case::block(Marker::Block, indoc!(
@@ -1259,6 +1270,43 @@ mod tests {
         let painter = Painter::from(&mut ctx);
         assert_eq!(painter.get_point(5.0, 5.0), None);
     }
+
+    /// Dividing the grid size by the smallest `f64` gives an infinite scale, which can't place a
+    /// point.
+    #[rstest]
+    #[case::small_width([0.0, f64::MIN_POSITIVE], [0.0, 1.0], Some((0, 1)))]
+    #[case::small_height([0.0, 1.0], [0.0, f64::MIN_POSITIVE], Some((0, 1)))]
+    #[case::width_too_small([0.0, SMALLEST_F64], [0.0, 1.0], None)]
+    #[case::height_too_small([0.0, 1.0], [0.0, SMALLEST_F64], None)]
+    fn get_point_rejects_bounds_too_small_to_scale(
+        #[case] x_bounds: [f64; 2],
+        #[case] y_bounds: [f64; 2],
+        #[case] expected: Option<(usize, usize)>,
+    ) {
+        let mut ctx = Context::new(2, 2, x_bounds, y_bounds, Marker::Dot);
+        let painter = Painter::from(&mut ctx);
+        assert_eq!(painter.get_point(0.0, 0.0), expected);
+    }
+
+    /// Multiplying by the canvas size makes the largest `f64` infinite.
+    #[rstest]
+    #[case::bottom_left(0.0, 0.0, ["     ", "     ", "a    "])]
+    #[case::bottom_right(f64::MAX, 0.0, ["     ", "     ", "    a"])]
+    #[case::top_left(0.0, f64::MAX, ["a    ", "     ", "     "])]
+    fn label_stays_inside_canvas_with_largest_bounds(
+        #[case] x: f64,
+        #[case] y: f64,
+        #[case] expected: [&str; 3],
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 3));
+        let canvas = Canvas::default()
+            .x_bounds([0.0, f64::MAX])
+            .y_bounds([0.0, f64::MAX])
+            .paint(|ctx| ctx.print(x, y, "a"));
+        canvas.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
     #[rstest]
     fn render_canvas_outside_buffer_is_noop(
         #[values(
