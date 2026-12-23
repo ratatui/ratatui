@@ -4,7 +4,7 @@ use ratatui_core::style::Style;
 
 use crate::config;
 use crate::rules::assert_stays_in_area;
-use crate::strategies::{Placement, index, placement, size, string};
+use crate::strategies::{Placement, area, index, placement, size, string};
 
 proptest! {
     #![proptest_config(config())]
@@ -47,13 +47,11 @@ proptest! {
     /// Every changed cell is inside the buffer.
     #[test]
     fn diff_stays_in_buffer(
-        placement in placement(),
+        area in area().prop_filter("needs a cell to draw in", |area| !area.is_empty()),
         before in string(),
         after in string(),
         offset in size(),
     ) {
-        let area = placement.area;
-        prop_assume!(!area.is_empty());
         let x = area.x + offset % area.width;
         let mut old = Buffer::empty(area);
         old.set_string(area.x, area.y, before, Style::new());

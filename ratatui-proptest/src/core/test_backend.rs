@@ -17,18 +17,17 @@ proptest! {
 
     #[test]
     fn append_lines_keeps_cursor_on_screen(
-        mut backend in test_backend(),
+        (width, height) in (1..=40_u16, 1..=16_u16),
         (x, y) in (size(), size()),
         line_count in 0..=40_u16,
     ) {
-        let size = backend.size()?;
-        prop_assume!(size.width > 0 && size.height > 0);
+        let mut backend = TestBackend::new(width, height);
         backend.set_cursor_position(Position::new(x, y))?;
 
         backend.append_lines(line_count)?;
 
         let cursor = backend.get_cursor_position()?;
-        prop_assert!(cursor.x < size.width && cursor.y < size.height);
+        prop_assert!(cursor.x < width && cursor.y < height);
     }
 
     /// Uses small viewports because drawing a very tall one takes seconds.
