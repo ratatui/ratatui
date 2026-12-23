@@ -207,10 +207,13 @@ impl<const W: usize, const H: usize> Grid for PatternGrid<W, H> {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        let index = y
-            .saturating_div(H)
-            .saturating_mul(self.width as usize)
-            .saturating_add(x.saturating_div(W));
+        let width = usize::from(self.width);
+        let (column, row) = (x / W, y / H);
+        // a column past the right edge would otherwise wrap onto a lower row
+        if column >= width {
+            return;
+        }
+        let index = row.saturating_mul(width).saturating_add(column);
         // using get_mut here because we are indexing the vector with usize values
         // and we want to make sure we don't panic if the index is out of bounds
         if let Some(cell) = self.cells.get_mut(index) {
@@ -288,7 +291,12 @@ impl Grid for CharGrid {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        let index = y.saturating_mul(self.width as usize).saturating_add(x);
+        let width = usize::from(self.width);
+        // a column past the right edge would otherwise wrap onto a lower row
+        if x >= width {
+            return;
+        }
+        let index = y.saturating_mul(width).saturating_add(x);
         // using get_mut here because we are indexing the vector with usize values
         // and we want to make sure we don't panic if the index is out of bounds
         if let Some(c) = self.cells.get_mut(index) {
@@ -1170,49 +1178,38 @@ mod tests {
         assert_eq!(buf, Buffer::with_lines(expected.lines()));
     }
 
-    // The canvas methods work a lot with arithmetic so here we enter various width and height
-    // values to check if there are any integer overflows we just initialize the canvas painters
-    #[test]
-    fn check_canvas_paint_max() {
-        let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 2, &OCTANTS);
-        let mut c_grid = CharGrid::new(u16::MAX, 2, 'd');
-        let mut h_grid = HalfBlockGrid::new(u16::MAX, 2);
-
-        let max = u16::MAX as usize;
-
-        b_grid.paint(0, 0, Color::Red);
-        b_grid.paint(0, max, Color::Red);
-        b_grid.paint(max, 0, Color::Red);
-        b_grid.paint(max, max, Color::Red);
-
-        c_grid.paint(0, 0, Color::Red);
-        c_grid.paint(0, max, Color::Red);
-        c_grid.paint(max, 0, Color::Red);
-        c_grid.paint(max, max, Color::Red);
-
-        h_grid.paint(0, 0, Color::Red);
-        h_grid.paint(0, max, Color::Red);
-        h_grid.paint(max, 0, Color::Red);
-        h_grid.paint(max, max, Color::Red);
-    }
-
-    // We delibately cause integer overflow to check if we don't panic and don't get weird behavior
-    #[test]
-    fn check_canvas_paint_overflow() {
-        let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 3, &BRAILLE);
-        let mut c_grid = CharGrid::new(u16::MAX, 3, 'd');
-        let mut h_grid = HalfBlockGrid::new(u16::MAX, 3);
-
-        let max = u16::MAX as usize + 10;
-
-        // see if we can paint outside bounds
-        b_grid.paint(max, max, Color::Red);
-        c_grid.paint(max, max, Color::Red);
-        h_grid.paint(max, max, Color::Red);
-        // see if we can paint usize max bounds
-        b_grid.paint(usize::MAX, usize::MAX, Color::Red);
-        c_grid.paint(usize::MAX, usize::MAX, Color::Red);
-        h_grid.paint(usize::MAX, usize::MAX, Color::Red);
+    /// Paints just past the right and bottom edges of a 4x4 canvas, and as far away as possible.
+    ///
+    /// The width and height are the resolution of the canvas in points, which depends on the
+    /// marker.
+    #[rstest]
+    #[case::dot(Marker::Dot, 4, 4)]
+    #[case::block(Marker::Block, 4, 4)]
+    #[case::bar(Marker::Bar, 4, 4)]
+    #[case::custom(Marker::Custom('x'), 4, 4)]
+    #[case::half_block(Marker::HalfBlock, 4, 8)]
+    #[case::quadrant(Marker::Quadrant, 8, 8)]
+    #[case::sextant(Marker::Sextant, 8, 12)]
+    #[case::octant(Marker::Octant, 8, 16)]
+    #[case::braille(Marker::Braille, 8, 16)]
+    fn paint_ignores_points_outside_canvas(
+        #[case] marker: Marker,
+        #[case] width: usize,
+        #[case] height: usize,
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 4));
+        let canvas = Canvas::default().marker(marker).paint(|ctx| {
+            let mut painter = Painter::from(&mut *ctx);
+            painter.paint(width, 0, Color::Red);
+            painter.paint(0, height, Color::Green);
+            painter.paint(usize::MAX, 0, Color::Blue);
+            painter.paint(0, usize::MAX, Color::Yellow);
+            painter.paint(usize::MAX, usize::MAX, Color::Magenta);
+            // Points painted directly are only rendered once they are saved to a layer.
+            ctx.layer();
+        });
+        canvas.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::empty(buffer.area));
     }
 
     #[test]
@@ -1298,31 +1295,6 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
-    }
-
-    #[test]
-    fn half_block_paint_out_of_bounds_is_ignored() {
-        let area = Rect::new(0, 0, 2, 2);
-        let mut buf = Buffer::empty(area);
-        Canvas::default()
-            .marker(Marker::HalfBlock)
-            .x_bounds([0.0, 2.0])
-            .y_bounds([0.0, 2.0])
-            .paint(|ctx| {
-                let mut painter = Painter::from(&mut *ctx);
-                painter.paint(0, 0, Color::Red);
-                painter.paint(2, 0, Color::Blue);
-                painter.paint(0, 4, Color::Green);
-                painter.paint(usize::MAX, usize::MAX, Color::Yellow);
-                ctx.layer();
-            })
-            .render(area, &mut buf);
-
-        let mut expected = Buffer::empty(area);
-        expected[(0, 0)]
-            .set_char(symbols::half_block::UPPER)
-            .set_fg(Color::Red);
-        assert_eq!(buf, expected);
     }
 
     #[rstest]
