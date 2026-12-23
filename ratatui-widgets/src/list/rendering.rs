@@ -4,7 +4,7 @@ use ratatui_core::text::{Line, ToLine};
 use ratatui_core::widgets::{StatefulWidget, Widget};
 
 use crate::block::BlockExt;
-use crate::list::{List, ListDirection, ListState};
+use crate::list::{List, ListDirection, ListItem, ListState};
 
 impl Widget for List<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
@@ -223,36 +223,41 @@ impl List<'_> {
         let last_valid_index = self.items.len().saturating_sub(1);
         let selected = selected?.min(last_valid_index);
 
-        // The below loop handles situations where the list item sizes may not be consistent,
-        // where the offset would have excluded some items that we want to include, or could
-        // cause the offset value to be set to an inconsistent value each time we render.
-        // The padding value will be reduced in case any of these issues would occur
-        let mut scroll_padding = self.scroll_padding;
-        while scroll_padding > 0 {
-            let mut height_around_selected = 0;
-            let start = selected.saturating_sub(scroll_padding);
-            let end = selected
-                .saturating_add(scroll_padding)
-                .min(last_valid_index);
-            for item in &self.items[start..=end] {
-                height_around_selected += item.height();
-            }
-            if height_around_selected <= max_height {
-                break;
-            }
-            scroll_padding -= 1;
-        }
+        let padding = self.largest_padding_that_fits(selected, max_height);
+        let (first, last) = self.padded_bounds(selected, padding);
 
-        Some(
-            if (selected + scroll_padding).min(last_valid_index) >= last_visible_index {
-                selected + scroll_padding
-            } else if selected.saturating_sub(scroll_padding) < first_visible_index {
-                selected.saturating_sub(scroll_padding)
-            } else {
-                selected
-            }
-            .min(last_valid_index),
-        )
+        Some(if last >= last_visible_index {
+            last
+        } else if first < first_visible_index {
+            first
+        } else {
+            selected
+        })
+    }
+
+    /// The scroll padding, reduced if the selected item and its padding are taller than
+    /// `max_height`
+    fn largest_padding_that_fits(&self, selected: usize, max_height: usize) -> usize {
+        let max_padding = self.scroll_padding.min(self.items.len());
+        (1..=max_padding)
+            .take_while(|&padding| self.padded_height(selected, padding) <= max_height)
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// The total height of the selected item and `padding` items on each side of it
+    fn padded_height(&self, selected: usize, padding: usize) -> usize {
+        let (first, last) = self.padded_bounds(selected, padding);
+        self.items[first..=last].iter().map(ListItem::height).sum()
+    }
+
+    /// The first and last index of the selected item and `padding` items on each side of it,
+    /// stopping at the ends of the list
+    fn padded_bounds(&self, selected: usize, padding: usize) -> (usize, usize) {
+        let last_valid_index = self.items.len().saturating_sub(1);
+        let first = selected.saturating_sub(padding);
+        let last = selected.saturating_add(padding).min(last_valid_index);
+        (first, last)
     }
 }
 
@@ -271,7 +276,7 @@ mod tests {
 
     use super::*;
     use crate::block::Block;
-    use crate::list::{ListHighlightSpacing, ListItem, SelectionMode};
+    use crate::list::{ListHighlightSpacing, SelectionMode};
 
     #[fixture]
     fn single_line_buf() -> Buffer {
@@ -1289,6 +1294,32 @@ mod tests {
             "   Item 3 ",
         ]
     )]
+    #[case::max_padding_when_all_items_fit(
+        6,
+        0, // Offset
+        usize::MAX, // Padding
+        Some(1), // Selected
+        [
+            "   Item 0 ",
+            ">> Item 1 ",
+            "   Item 2 ",
+            "   Item 3 ",
+            "   Item 4 ",
+            "   Item 5 ",
+        ]
+    )]
+    #[case::max_padding_when_items_overflow(
+        4,
+        0, // Offset
+        usize::MAX, // Padding
+        Some(1), // Selected
+        [
+            "   Item 0 ",
+            ">> Item 1 ",
+            "   Item 2 ",
+            "   Item 3 ",
+        ]
+    )]
     fn with_padding<'line, Lines>(
         #[case] render_height: u16,
         #[case] offset: usize,
@@ -1392,6 +1423,18 @@ mod tests {
                 "   Item 3 ",
                 "          "])
         );
+    }
+
+    /// An item is only rendered if all of it fits, so no padding can make this selection visible.
+    #[test]
+    fn padding_with_selected_item_taller_than_viewport() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 2));
+        let mut state = ListState::default().with_selected(Some(1));
+        let list = List::new(["Item 0", "Item 1\nTest\nTest", "Item 2"]).scroll_padding(1);
+
+        StatefulWidget::render(list, buffer.area, &mut buffer, &mut state);
+
+        assert_eq!(buffer, Buffer::empty(buffer.area));
     }
 
     /// Regression test for a bug where highlight symbol being greater than width caused a panic due
