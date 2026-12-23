@@ -447,7 +447,7 @@ impl Widget for &LineGauge<'_> {
         let default_label = Line::from(format!("{:3.0}%", ratio * 100.0));
         let label = self.label.as_ref().unwrap_or(&default_label);
         let (col, row) = buf.set_line(gauge_area.left(), gauge_area.top(), label, gauge_area.width);
-        let start = col + 1;
+        let start = col.saturating_add(1);
         if start >= gauge_area.right() {
             return;
         }
@@ -722,5 +722,25 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    /// The line starts one column after the label. When the label fills the width of a gauge that
+    /// ends at `u16::MAX`, that column is past the largest coordinate.
+    #[rstest]
+    #[case::room_for_line("ab", "ab ─")]
+    #[case::room_for_gap_only("abc", "abc ")]
+    #[case::exact_fit("abcd", "abcd")]
+    #[case::truncated("abcde", "abcd")]
+    fn line_gauge_label_near_u16_max(#[case] label: &str, #[case] expected_row: &str) {
+        let area = Rect::new(u16::MAX - 4, 0, 4, 1);
+        let mut buffer = Buffer::empty(area);
+        LineGauge::default()
+            .label(label)
+            .ratio(1.0)
+            .render(area, &mut buffer);
+
+        let mut expected = Buffer::empty(area);
+        expected.set_string(area.x, area.y, expected_row, Style::new());
+        assert_eq!(buffer, expected);
     }
 }
