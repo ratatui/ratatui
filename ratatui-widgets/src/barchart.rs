@@ -451,10 +451,13 @@ impl BarChart<'_> {
                         .saturating_add(self.group_gap)
                         .saturating_add(self.bar_gap);
                     *space = space.saturating_sub(used);
-                    Some(bar_count)
+                    Some(group.bars.len())
                 } else {
-                    let slot_width = self.bar_width.saturating_add(self.bar_gap);
-                    let max_bars = space.saturating_add(self.bar_gap) / slot_width;
+                    // These sums can pass `u16::MAX`. Stopping there would make a bar that is too
+                    // wide look like it fits.
+                    let bar_gap = usize::from(self.bar_gap);
+                    let slot_width = usize::from(self.bar_width) + bar_gap;
+                    let max_bars = (usize::from(*space) + bar_gap) / slot_width;
                     if max_bars > 0 {
                         *space = 0;
                         Some(max_bars)
@@ -467,7 +470,7 @@ impl BarChart<'_> {
                     group
                         .bars
                         .iter()
-                        .take(usize::from(count))
+                        .take(count)
                         .map(|bar| Self::scale_ticks(bar.value, max, bar_max_length))
                         .collect()
                 })
@@ -550,6 +553,7 @@ impl BarChart<'_> {
 
         // print all visible bars, label and values
         let mut bar_y = bars_area.top();
+        let mut label_y = bar_y;
         for (ticks_vec, group) in group_ticks.into_iter().zip(self.data.iter()) {
             for (ticks, bar) in ticks_vec.into_iter().zip(group.bars.iter()) {
                 let bar_length = (ticks / 8) as u16;
@@ -587,14 +591,12 @@ impl BarChart<'_> {
                     self.bar_style,
                 );
 
-                bar_y = bar_y
-                    .saturating_add(self.bar_gap)
-                    .saturating_add(self.bar_width);
+                label_y = bar_y.saturating_add(self.bar_width);
+                bar_y = label_y.saturating_add(self.bar_gap);
             }
 
             // if group_gap is zero, then there is no place to print the group label
             // check also if the group label is still inside the visible area
-            let label_y = bar_y.saturating_sub(self.bar_gap);
             if self.group_gap > 0 && label_y < bars_area.bottom() {
                 let label_rect = Rect {
                     y: label_y,
@@ -1917,6 +1919,53 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
 
         chart.render(buffer.area, &mut buffer);
+    }
+
+    /// With the largest gap, only the first bar can be visible, and only when it fits.
+    #[rstest]
+    #[case::vertical_fits(Direction::Vertical, 2, ["██ ", "██ ", "██ "])]
+    #[case::vertical_fits_exactly(Direction::Vertical, 3, ["███", "███", "███"])]
+    #[case::vertical_too_wide(Direction::Vertical, 4, ["   ", "   ", "   "])]
+    #[case::horizontal_fits(Direction::Horizontal, 2, ["███", "███", "   "])]
+    #[case::horizontal_fits_exactly(Direction::Horizontal, 3, ["███", "███", "███"])]
+    #[case::horizontal_too_wide(Direction::Horizontal, 4, ["   ", "   ", "   "])]
+    fn bar_with_largest_gap_is_visible_when_it_fits(
+        #[case] direction: Direction,
+        #[case] bar_width: u16,
+        #[case] expected: [&str; 3],
+    ) {
+        let bar = Bar::new(1).text_value("");
+        let chart = BarChart::new([bar.clone(), bar])
+            .direction(direction)
+            .bar_width(bar_width)
+            .bar_gap(u16::MAX);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
+
+        chart.render(buffer.area, &mut buffer);
+
+        assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
+    /// The label goes right below the bar, even when the gap after the bar passes `u16::MAX`.
+    #[test]
+    fn horizontal_group_label_is_below_bar_with_huge_gap() {
+        let group = BarGroup::new([Bar::new(1).text_value("")]).label("G");
+        let chart = BarChart::grouped([group])
+            .direction(Direction::Horizontal)
+            .bar_gap(u16::MAX)
+            .group_gap(1);
+        let mut buffer = Buffer::empty(Rect::new(0, 5, 3, 3));
+
+        chart.render(buffer.area, &mut buffer);
+
+        #[rustfmt::skip]
+        let mut expected = Buffer::with_lines([
+            "███",
+            "G  ",
+            "   ",
+        ]);
+        expected.area.y = 5;
+        assert_eq!(buffer, expected);
     }
 
     /// A bar label 65,535 columns wide used to overflow the bars' x position.
