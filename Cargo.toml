@@ -52,6 +52,7 @@ octocrab = "0.55"
 palette = { version = "0.7.7", default-features = false, features = ["libm"] }
 portable-atomic-util = { version = "0.2.4", default-features = false }
 pretty_assertions = "1"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 rand = "0.10"
 rand_chacha = "0.10"
 ratatui = { path = "ratatui", version = "0.30.2" }
