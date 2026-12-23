@@ -451,10 +451,13 @@ impl BarChart<'_> {
                         .saturating_add(self.group_gap)
                         .saturating_add(self.bar_gap);
                     *space = space.saturating_sub(used);
-                    Some(bar_count)
+                    Some(group.bars.len())
                 } else {
-                    let slot_width = self.bar_width.saturating_add(self.bar_gap);
-                    let max_bars = space.saturating_add(self.bar_gap) / slot_width;
+                    // These sums can pass `u16::MAX`. Stopping there would make a bar that is too
+                    // wide look like it fits.
+                    let bar_gap = usize::from(self.bar_gap);
+                    let slot_width = usize::from(self.bar_width) + bar_gap;
+                    let max_bars = (usize::from(*space) + bar_gap) / slot_width;
                     if max_bars > 0 {
                         *space = 0;
                         Some(max_bars)
@@ -467,7 +470,7 @@ impl BarChart<'_> {
                     group
                         .bars
                         .iter()
-                        .take(usize::from(count))
+                        .take(count)
                         .map(|bar| Self::scale_ticks(bar.value, max, bar_max_length))
                         .collect()
                 })
@@ -1917,6 +1920,31 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
 
         chart.render(buffer.area, &mut buffer);
+    }
+
+    /// With the largest gap, only the first bar can be visible, and only when it fits.
+    #[rstest]
+    #[case::vertical_fits(Direction::Vertical, 2, ["██ ", "██ ", "██ "])]
+    #[case::vertical_fits_exactly(Direction::Vertical, 3, ["███", "███", "███"])]
+    #[case::vertical_too_wide(Direction::Vertical, 4, ["   ", "   ", "   "])]
+    #[case::horizontal_fits(Direction::Horizontal, 2, ["███", "███", "   "])]
+    #[case::horizontal_fits_exactly(Direction::Horizontal, 3, ["███", "███", "███"])]
+    #[case::horizontal_too_wide(Direction::Horizontal, 4, ["   ", "   ", "   "])]
+    fn bar_with_largest_gap_is_visible_when_it_fits(
+        #[case] direction: Direction,
+        #[case] bar_width: u16,
+        #[case] expected: [&str; 3],
+    ) {
+        let bar = Bar::new(1).text_value("");
+        let chart = BarChart::new([bar.clone(), bar])
+            .direction(direction)
+            .bar_width(bar_width)
+            .bar_gap(u16::MAX);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
+
+        chart.render(buffer.area, &mut buffer);
+
+        assert_eq!(buffer, Buffer::with_lines(expected));
     }
 
     /// A bar label 65,535 columns wide used to overflow the bars' x position.
