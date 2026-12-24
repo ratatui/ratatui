@@ -50,15 +50,15 @@
 #[macro_export]
 macro_rules! row {
     () => {
-        ::ratatui_widgets::table::Row::default()
+        $crate::ratatui_widgets::table::Row::default()
     };
     ($cell:expr; $n:expr) => {
-        ::ratatui_widgets::table::Row::new($crate::vec![::ratatui_widgets::table::Cell::from($cell); $n])
+        $crate::ratatui_widgets::table::Row::new($crate::vec![$crate::ratatui_widgets::table::Cell::from($cell); $n])
     };
     ($($cell:expr),+ $(,)?) => {{
-        ::ratatui_widgets::table::Row::new($crate::vec![
+        $crate::ratatui_widgets::table::Row::new($crate::vec![
         $(
-            ::ratatui_widgets::table::Cell::from($cell),
+            $crate::ratatui_widgets::table::Cell::from($cell),
         )+
         ])
     }};
