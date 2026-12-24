@@ -43,7 +43,7 @@ std = [
 ## enables layout cache; uses thread_local when std is available,
 ## critical-section::Mutex otherwise (for no_std/embedded targets, which must link a
 ## critical-section implementation).
-layout-cache = ["dep:critical-section"]
+layout-cache = ["dep:critical-section", "dep:lru"]
 
 ## enables conversions to / from colors, modifiers, and styles in the ['anstyle'] crate
 anstyle = ["dep:anstyle"]
@@ -71,7 +71,7 @@ document-features = { workspace = true, optional = true }
 hashbrown.workspace = true
 itertools.workspace = true
 kasuari = { workspace = true, default-features = false }
-lru.workspace = true
+lru = { workspace = true, optional = true }
 palette = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 strum.workspace = true
