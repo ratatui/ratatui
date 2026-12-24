@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/async-github.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/async-github.tape`
 Output "target/async-github.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 600
+Set Columns 75
+Set Rows 18
 Hide
 Type "cargo run -p async-github"
 Enter
-Sleep 1s
+Wait+Screen "github.com/ratatui"
+Sleep 500ms
 Show
 Sleep 1s
 Set TypingSpeed 0.5s

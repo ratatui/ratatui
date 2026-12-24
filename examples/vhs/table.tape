@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/table.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/table.tape`
 Output "target/table.gif"
 Set Theme "Aardvark Blue"
-Set Width 1400
-Set Height 768
+Set Columns 89
+Set Rows 24
 Hide
 Type "cargo run -p table"
 Enter
-Sleep 1s
+Wait+Screen "(Esc) quit"
+Sleep 500ms
 Show
 Sleep 2s
 Set TypingSpeed 1s

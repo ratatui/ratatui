@@ -1,14 +1,15 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/constraint-explorer.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/constraint-explorer.tape`
 Output "target/constraint-explorer.gif"
 Set Theme "Aardvark Blue"
 Set FontSize 18
-Set Width 1200
-Set Height 1330
+Set Columns 95
+Set Rows 52
 Hide
 Type "cargo run -p constraint-explorer"
 Enter
 Wait+Screen /Constraint Explorer/
+Sleep 500ms
 Show
 Set TypingSpeed 2s
 Type "1"

@@ -1,14 +1,15 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/volatility-surface.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/volatility-surface.tape`
 Output "target/volatility-surface.gif"
 Set Theme "Aardvark Blue"
-Set Width 1080
-Set Height 720
+Set Columns 78
+Set Rows 23
 Set Framerate 18
 Hide
 Type "cargo run -p volatility-surface"
 Enter
-Sleep 2s
+Wait+Screen "Status: Live"
+Sleep 500ms
 Show
 # Show initial 3D surface
 Sleep 1.5s
@@ -33,4 +34,5 @@ Screenshot "target/volatility-surface-3.png"
 # Resume
 Type " "
 Sleep 1s
+Hide
 Type "q"
