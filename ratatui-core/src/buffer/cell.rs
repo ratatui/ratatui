@@ -256,6 +256,7 @@ impl PartialEq for Cell {
     /// Note that cells with no symbol (i.e., `Cell::EMPTY`) are considered equal to cells with a
     /// single space symbol. This is to ensure that empty cells are treated uniformly,
     /// regardless of how they were created
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         // Treat None and Some(" ") as equal
         let (this, that) = (self.symbol().as_bytes(), other.symbol().as_bytes());
@@ -320,17 +321,27 @@ impl CellWidth for Cell {
     /// and image protocols store a whole escape sequence there while still occupying a single
     /// column. Such a symbol has no meaningful unicode width, so it counts as one column.
     /// Use [`CellDiffOption::ForcedWidth`] to declare the real width of these cells.
+    #[inline]
     fn cell_width(&self) -> u16 {
         if let CellDiffOption::ForcedWidth(width) = self.diff_option {
             return width.get();
         }
         let symbol = self.symbol();
-        let width = symbol.cell_width();
-        if width > 1 && !is_single_grapheme(symbol) {
-            1
-        } else {
-            width
+        if symbol.len() == 1 {
+            return symbol.cell_width();
         }
+        multi_byte_width(symbol)
+    }
+}
+
+/// The width of a symbol longer than one byte, kept out of line so that the common case inlines.
+#[inline(never)]
+fn multi_byte_width(symbol: &str) -> u16 {
+    let width = symbol.cell_width();
+    if width > 1 && !is_single_grapheme(symbol) {
+        1
+    } else {
+        width
     }
 }
 

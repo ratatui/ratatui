@@ -26,6 +26,7 @@ impl CellWidth for str {
     /// and `set_char()` do not filter, but those are low-level APIs where the
     /// caller is responsible for providing valid content. Single-byte control
     /// characters that slip through will be reported as width 1.
+    #[inline]
     fn cell_width(&self) -> u16 {
         if self.len() == 1 {
             debug_assert!(

@@ -107,14 +107,13 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
         while self.prev_glyph < end {
             let k = self.prev_glyph;
             let prev_cell = &self.prev[k];
-            if is_skip(prev_cell) {
+            // A narrow cell covers only itself.
+            if is_skip(prev_cell) || prev_cell.cell_width() <= 1 {
                 self.prev_glyph = k + 1;
                 continue;
             }
             let row_end = ((k / row_width) + 1) * row_width;
-            let old_end = (k + (prev_cell.cell_width() as usize).max(1))
-                .min(row_end)
-                .min(len);
+            let old_end = (k + prev_cell.cell_width() as usize).min(row_end).min(len);
             self.prev_glyph = old_end;
             if k >= start && old_end > end {
                 self.covered = self.covered.max(old_end);
@@ -224,8 +223,6 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                         return Some(self.emit_cell(i, width.get() as usize, len));
                     }
                 }
-                // An unchanged single-byte symbol is never wider than its cell, so nothing follows.
-                CellDiffOption::None if current.symbol().len() == 1 && current == previous => {}
                 CellDiffOption::None | CellDiffOption::AlwaysUpdate => {
                     let cell_width = current.cell_width() as usize;
                     if matches!(current.diff_option, CellDiffOption::None)
