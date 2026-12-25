@@ -107,14 +107,13 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
         while self.prev_glyph < end {
             let k = self.prev_glyph;
             let prev_cell = &self.prev[k];
-            if is_skip(prev_cell) {
+            // A narrow cell covers only itself.
+            if is_skip(prev_cell) || prev_cell.cell_width() <= 1 {
                 self.prev_glyph = k + 1;
                 continue;
             }
             let row_end = ((k / row_width) + 1) * row_width;
-            let old_end = (k + (prev_cell.cell_width() as usize).max(1))
-                .min(row_end)
-                .min(len);
+            let old_end = (k + prev_cell.cell_width() as usize).min(row_end).min(len);
             self.prev_glyph = old_end;
             if k >= start && old_end > end {
                 self.covered = self.covered.max(old_end);
@@ -519,6 +518,33 @@ mod tests {
         assert_eq!(diff.len(), 2);
         assert_eq!(diff[0].2.symbol(), "x");
         assert_eq!(diff[1].2.symbol(), "z");
+    }
+
+    /// The skipped glyph was never printed, so replacing it leaves the next column intact.
+    #[test]
+    fn replacing_skipped_wide_glyph_does_not_repaint_next_column() {
+        let mut prev = Buffer::with_lines(["abc"]);
+        prev.content[0].set_symbol("界");
+        prev.content[0].diff_option = CellDiffOption::Skip;
+        let next = Buffer::with_lines(["xbc"]);
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(diff, [(0, 0, &Cell::new("x"))]);
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::zero_width_space("\u{200b}")]
+    fn zero_width_cells_are_replaced(#[case] symbol: &'static str) {
+        let prev = Buffer::filled(Rect::new(0, 0, 3, 1), Cell::new(symbol));
+        let next = Buffer::with_lines(["abc"]);
+
+        let diff: CompactString = BufferDiff::new(&prev, &next)
+            .map(|(_, _, cell)| cell.symbol())
+            .collect();
+
+        assert_eq!(diff, "abc");
     }
 
     #[test]
