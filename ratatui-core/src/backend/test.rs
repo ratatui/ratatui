@@ -492,8 +492,11 @@ impl ScrollByRegion for TestBackend {
 /// multiple of the buffer's width. If the scrollback buffer ends up larger than 65535 lines tall,
 /// then lines will be removed from the top to get it down to size.
 fn append_to_scrollback(scrollback: &mut Buffer, cells: impl IntoIterator<Item = Cell>) {
-    scrollback.content.extend(cells);
     let width = scrollback.area.width as usize;
+    if width == 0 {
+        return;
+    }
+    scrollback.content.extend(cells);
     let new_height = (scrollback.content.len() / width).min(u16::MAX as usize);
     let keep_from = scrollback
         .content
@@ -982,6 +985,15 @@ mod tests {
             "          ",
             "          ",
         ]);
+    }
+
+    /// A buffer with no columns has no lines to move into the scrollback.
+    #[test]
+    fn append_lines_with_zero_width_keeps_scrollback_empty() -> Result<()> {
+        let mut backend = TestBackend::new(0, 2);
+        backend.append_lines(3)?;
+        backend.assert_scrollback_empty();
+        Ok(())
     }
 
     #[test]

@@ -234,7 +234,7 @@ impl LegendPosition {
             }
             Self::Top => {
                 let x = (area.width - legend_width) / 2;
-                if area.left() + y_title_width > x {
+                if y_title_width > x {
                     (area.left() + x, area.top() + 1)
                 } else {
                     (area.left() + x, area.top())
@@ -802,7 +802,7 @@ impl<'a> Chart<'a> {
         let mut title_y = None;
         if let Some(ref title) = self.y_axis.title {
             let w = title.width() as u16;
-            if w + 1 < graph_area.width && graph_area.height > 2 {
+            if w.saturating_add(1) < graph_area.width && graph_area.height > 2 {
                 title_y = Some(Position::new(x, area.top()));
             }
         }
@@ -815,8 +815,9 @@ impl<'a> Chart<'a> {
                 .filter_map(|d| Some(d.name.as_ref()?.width() as u16));
 
             if let Some(inner_width) = legends.clone().max() {
-                let legend_width = inner_width + 2;
-                let legend_height = legends.count() as u16 + 2;
+                let legend_width = inner_width.saturating_add(2);
+                let legend_count = u16::try_from(legends.count()).unwrap_or(u16::MAX);
+                let legend_height = legend_count.saturating_add(2);
 
                 let [max_legend_width] = Layout::horizontal([self.hidden_legend_constraints.0])
                     .flex(Flex::Start)
@@ -894,7 +895,7 @@ impl<'a> Chart<'a> {
     ) {
         let Some(y) = layout.label_x else { return };
         let labels = &self.x_axis.labels;
-        let labels_len = labels.len() as u16;
+        let labels_len = u16::try_from(labels.len()).unwrap_or(u16::MAX);
         if labels_len < 2 {
             return;
         }
@@ -934,8 +935,8 @@ impl<'a> Chart<'a> {
         let min_x = first_label_area.right().saturating_add(1);
         let max_x = last_label_area.x.saturating_sub(2);
 
-        for (i, label) in labels[1..labels.len() - 1].iter().enumerate() {
-            let index = i as u16 + 1;
+        let middle_labels = &labels[1..labels.len() - 1];
+        for (index, label) in (1..labels_len - 1).zip(middle_labels) {
             let tick = Self::x_label_tick(graph_area, index, labels_len);
             if tick < min_x || tick > max_x {
                 continue;
@@ -992,7 +993,7 @@ impl<'a> Chart<'a> {
                 graph_area.left() + max_width_after_y_axis.min(label_width),
             ),
             Alignment::Right => (
-                graph_area.left().saturating_sub(1),
+                graph_area.left().saturating_sub(1).max(chart_area.left()),
                 graph_area.left() + max_width_after_y_axis,
             ),
         };
@@ -1018,13 +1019,18 @@ impl<'a> Chart<'a> {
     ) {
         let Some(x) = layout.label_y else { return };
         let labels = &self.y_axis.labels;
-        let labels_len = labels.len() as u16;
+        let labels_len = u16::try_from(labels.len()).unwrap_or(u16::MAX);
         if labels_len < 2 {
             return;
         }
 
-        for (i, label) in labels.iter().enumerate() {
-            let dy = i as u16 * (graph_area.height - 1) / (labels_len - 1);
+        let last_row = u32::from(graph_area.height.saturating_sub(1));
+        let interval_count = u32::from(labels_len - 1);
+        for (index, label) in (0..labels_len).zip(labels) {
+            // `index * last_row` can exceed `u16::MAX` (1800 labels on a 40-row chart), so the
+            // spacing is computed in `u32`. The result is at most `last_row`, so it fits a `u16`.
+            let dy = u32::from(index) * last_row / interval_count;
+            let dy = u16::try_from(dy).unwrap_or(u16::MAX);
             if dy < graph_area.bottom() {
                 let label_area = Rect::new(
                     x,
@@ -1653,6 +1659,27 @@ mod tests {
         assert_eq!(buffer, expected);
     }
 
+    /// The legend moves down a row only when the y axis title needs the space, wherever the chart
+    /// is on the screen.
+    #[rstest]
+    #[case::left_of_screen(0)]
+    #[case::right_of_screen(50)]
+    fn top_legend_is_on_first_row(#[case] x: u16) {
+        let chart = Chart::new(vec![Dataset::default().name("Data")])
+            .legend_position(Some(LegendPosition::Top))
+            .hidden_legend_constraints((Constraint::Fill(1), Constraint::Fill(1)));
+        let mut buffer = Buffer::empty(Rect::new(x, 0, 20, 4));
+        chart.render(buffer.area, &mut buffer);
+        let mut expected = Buffer::with_lines([
+            "       ┌────┐       ",
+            "       │Data│       ",
+            "       └────┘       ",
+            "                    ",
+        ]);
+        expected.area.x = x;
+        assert_eq!(buffer, expected);
+    }
+
     #[test]
     fn legend_constraints_measure_graph_area_without_axis_labels() {
         let chart = Chart::new(vec![Dataset::default().name("1234567").data(DIAGONAL)])
@@ -2199,5 +2226,107 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    #[test]
+    fn right_aligned_first_x_label_stays_inside_bordered_chart() {
+        let area = Rect::new(0, 0, 12, 7);
+        let mut buf = Buffer::empty(area);
+        Chart::new(vec![])
+            .block(Block::bordered())
+            .x_axis(
+                Axis::default()
+                    .labels(["AAAA", "B", "C"])
+                    .labels_alignment(Alignment::Right),
+            )
+            .render(area, &mut buf);
+
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "┌──────────┐",
+                "│          │",
+                "│          │",
+                "│          │",
+                "│──────────│",
+                "│AAA  B   C│",
+                "└──────────┘",
+            ])
+        );
+    }
+
+    #[test]
+    fn right_aligned_first_x_label_does_not_write_left_of_area() {
+        let mut buf = Buffer::with_lines(["##          "; 5]);
+        Chart::new(vec![])
+            .x_axis(
+                Axis::default()
+                    .labels(["AAAA", "B", "C"])
+                    .labels_alignment(Alignment::Right),
+            )
+            .render(Rect::new(2, 0, 10, 5), &mut buf);
+
+        assert_eq!(
+            buf,
+            Buffer::with_lines([
+                "##          ",
+                "##          ",
+                "##          ",
+                "##──────────",
+                "##AAA  B   C",
+            ])
+        );
+    }
+
+    /// With 1800 labels on a 40-row chart, `index * last_row` exceeds `u16::MAX`.
+    #[test]
+    fn y_labels_do_not_overflow_wide_spacing() {
+        let labels: Vec<String> = (0..1800).map(|i| i.to_string()).collect();
+        let y_axis = Axis::default().labels(labels.iter().map(String::as_str));
+        let chart = Chart::new(vec![]).y_axis(y_axis);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 40));
+
+        chart.render(buffer.area, &mut buffer);
+
+        // 1799 is the top label. It only reaches row 0 when the spacing product does not wrap.
+        assert_eq!(buffer[(0, 0)].symbol(), "1");
+    }
+
+    /// A y title 65,535 columns wide used to overflow `width + 1`.
+    #[test]
+    fn y_title_u16_max_wide_does_not_panic() {
+        let title = "x".repeat(usize::from(u16::MAX));
+        let chart = Chart::new(vec![]).y_axis(Axis::default().title(title));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
+    }
+
+    /// A legend wider than `u16::MAX` (name plus borders) used to overflow.
+    #[test]
+    fn legend_u16_max_wide_does_not_panic() {
+        let name = "x".repeat(usize::from(u16::MAX - 1));
+        let chart = Chart::new(vec![Dataset::default().name(name)]);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
+    }
+
+    /// A legend taller than `u16::MAX` (one row per named dataset plus borders) used to overflow.
+    #[test]
+    fn legend_u16_max_tall_does_not_panic() {
+        let datasets: Vec<Dataset> = (0..u16::MAX)
+            .map(|_| Dataset::default().name("D"))
+            .collect();
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        Chart::new(datasets).render(buffer.area, &mut buffer);
+    }
+
+    /// More x labels than a `u16` can count used to wrap the label count and overflow the
+    /// middle-label index.
+    #[test]
+    fn x_labels_more_than_u16_max_do_not_panic() {
+        let labels: Vec<String> = (0..65_538).map(|i| i.to_string()).collect();
+        let chart = Chart::new(vec![]).x_axis(Axis::default().labels(labels));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
+        chart.render(buffer.area, &mut buffer);
     }
 }

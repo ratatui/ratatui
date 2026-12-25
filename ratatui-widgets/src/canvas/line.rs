@@ -52,9 +52,8 @@ impl Shape for Line {
         {
             return;
         }
-        let (x_bounds, y_bounds) = painter.bounds();
         let Some((world_x1, world_y1, world_x2, world_y2)) =
-            clip_line(x_bounds, y_bounds, self.x1, self.y1, self.x2, self.y2)
+            clip_line(painter, self.x1, self.y1, self.x2, self.y2)
         else {
             return;
         };
@@ -104,14 +103,17 @@ impl Shape for Polyline<'_> {
     }
 }
 
+/// Returns the part of the line that is inside the canvas bounds, if any.
 fn clip_line(
-    &[xmin, xmax]: &[f64; 2],
-    &[ymin, ymax]: &[f64; 2],
+    painter: &Painter,
     x1: f64,
     y1: f64,
     x2: f64,
     y2: f64,
 ) -> Option<(f64, f64, f64, f64)> {
+    // No point is visible in empty or reversed bounds, and clipping to them might never finish.
+    painter.scale?;
+    let (&[xmin, xmax], &[ymin, ymax]) = painter.bounds();
     if let Some(LineSegment {
         p1: Point { x: x1, y: y1 },
         p2: Point { x: x2, y: y2 },
@@ -246,9 +248,8 @@ impl FilledLine {
 impl Shape for FilledLine {
     #[expect(clippy::similar_names)]
     fn draw(&self, painter: &mut Painter) {
-        let (x_bounds, y_bounds) = painter.bounds();
         let Some((world_x1, world_y1, world_x2, world_y2)) =
-            clip_line(x_bounds, y_bounds, self.x1, self.y1, self.x2, self.y2)
+            clip_line(painter, self.x1, self.y1, self.x2, self.y2)
         else {
             return;
         };
@@ -259,6 +260,7 @@ impl Shape for FilledLine {
             return;
         };
 
+        let (_, y_bounds) = painter.bounds();
         let y_fill = self.fill_to_y.clamp(y_bounds[0], y_bounds[1]);
         let Some((_, y_fill)) = painter.get_point(world_x1, y_fill) else {
             return;
@@ -705,5 +707,19 @@ mod tests {
             });
         });
         assert_eq!(actual, expected);
+    }
+
+    /// Clipping a line this long to reversed bounds used to loop forever.
+    #[rstest]
+    #[case::line(&Line::new(f64::MAX, 0.0, -1e300, 7.0, Color::Red))]
+    #[case::filled(&FilledLine::new(f64::MAX, 0.0, -1e300, 7.0, 0.0, Color::Red))]
+    fn very_long_line_with_reversed_bounds_draws_nothing(#[case] shape: &dyn Shape) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 10));
+        let canvas = Canvas::default()
+            .x_bounds([f64::MIN, -7.0])
+            .y_bounds([4.0, -5.0])
+            .paint(|context| shape.draw(&mut Painter::from(context)));
+        canvas.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::empty(buffer.area));
     }
 }

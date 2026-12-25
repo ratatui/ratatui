@@ -5,6 +5,7 @@ pub mod main {
     pub mod canvas;
     pub mod chart;
     pub mod constraints;
+    pub mod crossterm;
     pub mod from_string;
     pub mod gauge;
     pub mod line;
@@ -14,6 +15,7 @@ pub mod main {
     pub mod sparkline;
     pub mod stored_text;
     pub mod table;
+    pub mod tabs;
     pub mod text;
 }
 pub use main::*;
@@ -34,5 +36,7 @@ criterion::criterion_main!(
     table::benches,
     text::benches,
     constraints::benches,
+    crossterm::benches,
     gauge::benches,
+    tabs::benches,
 );

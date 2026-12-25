@@ -181,6 +181,8 @@ fn test() -> Result<()> {
 
 /// Run lib tests for the workspace's default packages
 fn test_libs() -> Result<()> {
+    // This isn't published, so --ignore-private below skips it.
+    run_cargo(vec!["test", "--package", "ratatui-proptest"])?;
     run_cargo(vec![
         "hack",
         "--ignore-private", // exclude packages that are libraries
@@ -190,6 +192,17 @@ fn test_libs() -> Result<()> {
         "--lib",
         "--all-targets",
         "--all-features",
+    ])?;
+    // --all-features above tests layout-cache on; this tests it off.
+    // https://github.com/ratatui/ratatui/issues/1820
+    run_cargo(vec![
+        "test",
+        "--package",
+        "ratatui-core",
+        "--lib",
+        "--no-default-features",
+        "--features",
+        "std",
     ])?;
     let crossterm_feature = CROSSTERM_COMMON_FEATURES.join(",");
     for crossterm_version in crate::CROSSTERM_VERSION_FEATURES {

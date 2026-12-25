@@ -1,0 +1,96 @@
+name: Advisories
+
+# Advisories and yanks can break the locked dependencies without any change to this repository.
+# Check daily and keep one tracking issue in sync with the result, so the problem shows up before it
+# fails an unrelated pull request. Dependency changes on main also run the check, which closes the
+# issue as soon as a fix merges instead of on the next daily run.
+on:
+  schedule:
+    - cron: "30 6 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - .config/deny.toml
+      - .github/scripts/sync-tracking-issue.sh
+      - .github/tracking-issues/advisories.md
+      - .github/workflows/advisories.yml
+      - "**/Cargo.toml"
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions: {}
+
+# Avoid overlapping runs racing to update the tracking issue.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  advisories:
+    name: Check Advisories
+    # Only results from main describe the repository. A manual run on another branch must not open or
+    # close the tracking issue.
+    if: ${{ github.repository_owner == 'ratatui' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    # Usually under a minute, mostly fetching the advisory database and the crates.io index.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # open, update and close the tracking issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny
+          fallback: none
+
+      # Runs cargo-deny directly instead of through cargo-deny-action, because the action fails the
+      # same way whether an advisory matched or cargo-deny couldn't fetch the advisory database or the
+      # crates.io index. Telling the two apart keeps a network or tool error from opening (or
+      # rewriting) the tracking issue with a failure that says nothing about our dependencies. That
+      # matters more since pushes to main also run this check. Capturing the output also lets the
+      # issue show which crates are affected without opening the run.
+      - name: Check advisories and yanked crates
+        id: deny
+        run: |
+          if cargo deny --all-features --exclude-unpublished --locked --color never \
+            --config .config/deny.toml check advisories > "$RUNNER_TEMP/deny.txt" 2>&1; then
+            result=success
+          elif grep -q 'advisories FAILED' "$RUNNER_TEMP/deny.txt"; then
+            result=failure
+          else
+            result=error
+          fi
+          echo "::group::cargo deny output"
+          # The output quotes third-party advisory text, so don't let any line in it run as a
+          # workflow command (an annotation, a log mask, and so on).
+          stop_token=$(uuidgen)
+          echo "::stop-commands::$stop_token"
+          cat "$RUNNER_TEMP/deny.txt"
+          echo "::$stop_token::"
+          echo "::endgroup::"
+          if [ "$result" = error ]; then
+            echo "::warning title=cargo deny::cargo-deny failed without an advisory result," \
+              "likely a network or tool error. See the step log."
+          fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          [ "$result" != error ]
+
+      - name: Sync the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ steps.deny.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          .github/scripts/sync-tracking-issue.sh "Security advisory check failed" \
+            "$RESULT" .github/tracking-issues/advisories.md "$RUNNER_TEMP/deny.txt"
+
+      - name: Fail the run
+        if: ${{ steps.deny.outputs.result == 'failure' }}
+        run: exit 1

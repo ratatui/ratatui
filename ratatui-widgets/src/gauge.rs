@@ -212,8 +212,11 @@ impl Gauge<'_> {
                         .set_bg(self.gauge_style.fg.unwrap_or(Color::Reset));
                 }
             }
-            if self.use_unicode && self.ratio < 1.0 {
-                buf[(end, y)].set_symbol(get_unicode_block(filled_width % 1.0));
+            if self.use_unicode
+                && self.ratio < 1.0
+                && let Some(block) = get_unicode_block(filled_width % 1.0)
+            {
+                buf[(end, y)].set_symbol(block);
             }
         }
         // render the label
@@ -221,17 +224,17 @@ impl Gauge<'_> {
     }
 }
 
-fn get_unicode_block<'a>(frac: f64) -> &'a str {
+fn get_unicode_block(frac: f64) -> Option<&'static str> {
     match (frac * 8.0).round() as u16 {
-        1 => symbols::block::ONE_EIGHTH,
-        2 => symbols::block::ONE_QUARTER,
-        3 => symbols::block::THREE_EIGHTHS,
-        4 => symbols::block::HALF,
-        5 => symbols::block::FIVE_EIGHTHS,
-        6 => symbols::block::THREE_QUARTERS,
-        7 => symbols::block::SEVEN_EIGHTHS,
-        8 => symbols::block::FULL,
-        _ => " ",
+        1 => Some(symbols::block::ONE_EIGHTH),
+        2 => Some(symbols::block::ONE_QUARTER),
+        3 => Some(symbols::block::THREE_EIGHTHS),
+        4 => Some(symbols::block::HALF),
+        5 => Some(symbols::block::FIVE_EIGHTHS),
+        6 => Some(symbols::block::THREE_QUARTERS),
+        7 => Some(symbols::block::SEVEN_EIGHTHS),
+        8 => Some(symbols::block::FULL),
+        _ => None,
     }
 }
 
@@ -444,7 +447,7 @@ impl Widget for &LineGauge<'_> {
         let default_label = Line::from(format!("{:3.0}%", ratio * 100.0));
         let label = self.label.as_ref().unwrap_or(&default_label);
         let (col, row) = buf.set_line(gauge_area.left(), gauge_area.top(), label, gauge_area.width);
-        let start = col + 1;
+        let start = col.saturating_add(1);
         if start >= gauge_area.right() {
             return;
         }
@@ -631,6 +634,28 @@ mod tests {
         // This should not panic, even if the buffer has zero size.
         line_gauge.render(buffer.area, &mut buffer);
     }
+
+    #[test]
+    fn gauge_unicode_does_not_overwrite_cells_after_filled_area() {
+        let area = Rect::new(0, 0, 4, 1);
+        let mut buffer = Buffer::with_lines(["abcd"]);
+        Gauge::default()
+            .ratio(0.0)
+            .use_unicode(true)
+            .label("")
+            .render(area, &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(["abcd"]));
+
+        let mut buffer = Buffer::with_lines(["abcd"]);
+        Gauge::default()
+            .ratio(0.5)
+            .use_unicode(true)
+            .label("")
+            .render(area, &mut buffer);
+        // 4 * 0.5 = 2 whole cells, so no partial block is drawn and the rest stays untouched.
+        assert_eq!(buffer, Buffer::with_lines(["██cd"]));
+    }
+
     #[rstest]
     fn render_gauge_outside_buffer_is_noop(
         #[values(
@@ -697,5 +722,25 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    /// The line starts one column after the label. When the label fills the width of a gauge that
+    /// ends at `u16::MAX`, that column is past the largest coordinate.
+    #[rstest]
+    #[case::room_for_line("ab", "ab ─")]
+    #[case::room_for_gap_only("abc", "abc ")]
+    #[case::exact_fit("abcd", "abcd")]
+    #[case::truncated("abcde", "abcd")]
+    fn line_gauge_label_near_u16_max(#[case] label: &str, #[case] expected_row: &str) {
+        let area = Rect::new(u16::MAX - 4, 0, 4, 1);
+        let mut buffer = Buffer::empty(area);
+        LineGauge::default()
+            .label(label)
+            .ratio(1.0)
+            .render(area, &mut buffer);
+
+        let mut expected = Buffer::empty(area);
+        expected.set_string(area.x, area.y, expected_row, Style::new());
+        assert_eq!(buffer, expected);
     }
 }

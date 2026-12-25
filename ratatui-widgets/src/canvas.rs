@@ -207,10 +207,13 @@ impl<const W: usize, const H: usize> Grid for PatternGrid<W, H> {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        let index = y
-            .saturating_div(H)
-            .saturating_mul(self.width as usize)
-            .saturating_add(x.saturating_div(W));
+        let width = usize::from(self.width);
+        let (column, row) = (x / W, y / H);
+        // a column past the right edge would otherwise wrap onto a lower row
+        if column >= width {
+            return;
+        }
+        let index = row.saturating_mul(width).saturating_add(column);
         // using get_mut here because we are indexing the vector with usize values
         // and we want to make sure we don't panic if the index is out of bounds
         if let Some(cell) = self.cells.get_mut(index) {
@@ -288,7 +291,12 @@ impl Grid for CharGrid {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        let index = y.saturating_mul(self.width as usize).saturating_add(x);
+        let width = usize::from(self.width);
+        // a column past the right edge would otherwise wrap onto a lower row
+        if x >= width {
+            return;
+        }
+        let index = y.saturating_mul(width).saturating_add(x);
         // using get_mut here because we are indexing the vector with usize values
         // and we want to make sure we don't panic if the index is out of bounds
         if let Some(c) = self.cells.get_mut(index) {
@@ -392,7 +400,11 @@ impl Grid for HalfBlockGrid {
     }
 
     fn paint(&mut self, x: usize, y: usize, color: Color) {
-        self.pixels[y][x] = Some(color);
+        // using get_mut here because we are indexing the vector with usize values
+        // and we want to make sure we don't panic if the row or column is out of bounds
+        if let Some(pixel) = self.pixels.get_mut(y).and_then(|row| row.get_mut(x)) {
+            *pixel = Some(color);
+        }
     }
 }
 
@@ -403,7 +415,8 @@ impl Grid for HalfBlockGrid {
 #[derive(Debug)]
 pub struct Painter<'a, 'b> {
     context: &'a mut Context<'b>,
-    /// Grid dots per canvas unit on each axis, or `None` when the bounds are empty or inverted.
+    /// Grid dots per canvas unit on each axis, or `None` when the bounds are empty, inverted or
+    /// too small to divide by.
     scale: Option<(f64, f64)>,
 }
 
@@ -502,8 +515,11 @@ impl<'a, 'b> From<&'a mut Context<'b>> for Painter<'a, 'b> {
         let (resolution_x, resolution_y) = context.grid.resolution();
         let width = context.x_bounds[1] - context.x_bounds[0];
         let height = context.y_bounds[1] - context.y_bounds[0];
-        let scale = (width > 0.0 && height > 0.0)
-            .then_some(((resolution_x - 1.0) / width, (resolution_y - 1.0) / height));
+        let scale_x = (resolution_x - 1.0) / width;
+        let scale_y = (resolution_y - 1.0) / height;
+        let has_area = width > 0.0 && height > 0.0;
+        let is_finite = scale_x.is_finite() && scale_y.is_finite();
+        let scale = (has_area && is_finite).then_some((scale_x, scale_y));
         Self { context, scale }
     }
 }
@@ -932,8 +948,12 @@ where
             .iter()
             .filter(|l| l.x >= left && l.x <= right && l.y <= top && l.y >= bottom)
         {
-            let x = ((label.x - left) * resolution.0 / width) as u16 + canvas_area.left();
-            let y = ((top - label.y) * resolution.1 / height) as u16 + canvas_area.top();
+            // Bounds near `f64::MAX` can make the products infinite, so keep the label in the
+            // canvas.
+            let x = ((label.x - left) * resolution.0 / width) as u16;
+            let y = ((top - label.y) * resolution.1 / height) as u16;
+            let x = canvas_area.left() + x.min(canvas_area.width - 1);
+            let y = canvas_area.top() + y.min(canvas_area.height - 1);
             buf.set_line(x, y, &label.line, canvas_area.right() - x);
         }
     }
@@ -946,6 +966,9 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    /// The smallest positive `f64`, about `5e-324`.
+    const SMALLEST_F64: f64 = f64::from_bits(1);
 
     #[rstest]
     #[case::block(Marker::Block, indoc!(
@@ -1166,40 +1189,38 @@ mod tests {
         assert_eq!(buf, Buffer::with_lines(expected.lines()));
     }
 
-    // The canvas methods work a lot with arithmetic so here we enter various width and height
-    // values to check if there are any integer overflows we just initialize the canvas painters
-    #[test]
-    fn check_canvas_paint_max() {
-        let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 2, &OCTANTS);
-        let mut c_grid = CharGrid::new(u16::MAX, 2, 'd');
-
-        let max = u16::MAX as usize;
-
-        b_grid.paint(0, 0, Color::Red);
-        b_grid.paint(0, max, Color::Red);
-        b_grid.paint(max, 0, Color::Red);
-        b_grid.paint(max, max, Color::Red);
-
-        c_grid.paint(0, 0, Color::Red);
-        c_grid.paint(0, max, Color::Red);
-        c_grid.paint(max, 0, Color::Red);
-        c_grid.paint(max, max, Color::Red);
-    }
-
-    // We delibately cause integer overflow to check if we don't panic and don't get weird behavior
-    #[test]
-    fn check_canvas_paint_overflow() {
-        let mut b_grid = PatternGrid::<2, 4>::new(u16::MAX, 3, &BRAILLE);
-        let mut c_grid = CharGrid::new(u16::MAX, 3, 'd');
-
-        let max = u16::MAX as usize + 10;
-
-        // see if we can paint outside bounds
-        b_grid.paint(max, max, Color::Red);
-        c_grid.paint(max, max, Color::Red);
-        // see if we can paint usize max bounds
-        b_grid.paint(usize::MAX, usize::MAX, Color::Red);
-        c_grid.paint(usize::MAX, usize::MAX, Color::Red);
+    /// Paints just past the right and bottom edges of a 4x4 canvas, and as far away as possible.
+    ///
+    /// The width and height are the resolution of the canvas in points, which depends on the
+    /// marker.
+    #[rstest]
+    #[case::dot(Marker::Dot, 4, 4)]
+    #[case::block(Marker::Block, 4, 4)]
+    #[case::bar(Marker::Bar, 4, 4)]
+    #[case::custom(Marker::Custom('x'), 4, 4)]
+    #[case::half_block(Marker::HalfBlock, 4, 8)]
+    #[case::quadrant(Marker::Quadrant, 8, 8)]
+    #[case::sextant(Marker::Sextant, 8, 12)]
+    #[case::octant(Marker::Octant, 8, 16)]
+    #[case::braille(Marker::Braille, 8, 16)]
+    fn paint_ignores_points_outside_canvas(
+        #[case] marker: Marker,
+        #[case] width: usize,
+        #[case] height: usize,
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 4));
+        let canvas = Canvas::default().marker(marker).paint(|ctx| {
+            let mut painter = Painter::from(&mut *ctx);
+            painter.paint(width, 0, Color::Red);
+            painter.paint(0, height, Color::Green);
+            painter.paint(usize::MAX, 0, Color::Blue);
+            painter.paint(0, usize::MAX, Color::Yellow);
+            painter.paint(usize::MAX, usize::MAX, Color::Magenta);
+            // Points painted directly are only rendered once they are saved to a layer.
+            ctx.layer();
+        });
+        canvas.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::empty(buffer.area));
     }
 
     #[test]
@@ -1249,6 +1270,43 @@ mod tests {
         let painter = Painter::from(&mut ctx);
         assert_eq!(painter.get_point(5.0, 5.0), None);
     }
+
+    /// Dividing the grid size by the smallest `f64` gives an infinite scale, which can't place a
+    /// point.
+    #[rstest]
+    #[case::small_width([0.0, f64::MIN_POSITIVE], [0.0, 1.0], Some((0, 1)))]
+    #[case::small_height([0.0, 1.0], [0.0, f64::MIN_POSITIVE], Some((0, 1)))]
+    #[case::width_too_small([0.0, SMALLEST_F64], [0.0, 1.0], None)]
+    #[case::height_too_small([0.0, 1.0], [0.0, SMALLEST_F64], None)]
+    fn get_point_rejects_bounds_too_small_to_scale(
+        #[case] x_bounds: [f64; 2],
+        #[case] y_bounds: [f64; 2],
+        #[case] expected: Option<(usize, usize)>,
+    ) {
+        let mut ctx = Context::new(2, 2, x_bounds, y_bounds, Marker::Dot);
+        let painter = Painter::from(&mut ctx);
+        assert_eq!(painter.get_point(0.0, 0.0), expected);
+    }
+
+    /// Multiplying by the canvas size makes the largest `f64` infinite.
+    #[rstest]
+    #[case::bottom_left(0.0, 0.0, ["     ", "     ", "a    "])]
+    #[case::bottom_right(f64::MAX, 0.0, ["     ", "     ", "    a"])]
+    #[case::top_left(0.0, f64::MAX, ["a    ", "     ", "     "])]
+    fn label_stays_inside_canvas_with_largest_bounds(
+        #[case] x: f64,
+        #[case] y: f64,
+        #[case] expected: [&str; 3],
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 3));
+        let canvas = Canvas::default()
+            .x_bounds([0.0, f64::MAX])
+            .y_bounds([0.0, f64::MAX])
+            .paint(|ctx| ctx.print(x, y, "a"));
+        canvas.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines(expected));
+    }
+
     #[rstest]
     fn render_canvas_outside_buffer_is_noop(
         #[values(
@@ -1285,5 +1343,21 @@ mod tests {
         (&widget).render(area, &mut expected);
         assert_eq!(buf, expected);
         assert_ne!(buf, Buffer::empty(area));
+    }
+
+    #[rstest]
+    #[case::zero_size(0, 0)]
+    #[case::zero_width(0, 2)]
+    #[case::zero_height(2, 0)]
+    fn half_block_context_with_zero_dimension_does_not_panic(
+        #[case] width: u16,
+        #[case] height: u16,
+    ) {
+        let mut ctx = Context::new(width, height, [0.0, 10.0], [0.0, 10.0], Marker::HalfBlock);
+        ctx.draw(&Points::new(
+            &[(0.0, 0.0), (5.0, 5.0), (10.0, 10.0)],
+            Color::Red,
+        ));
+        ctx.finish();
     }
 }
