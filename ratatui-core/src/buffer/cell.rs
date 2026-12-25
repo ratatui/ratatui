@@ -366,6 +366,14 @@ mod tests {
         assert_eq!(Cell::new("a").cell_width(), 1);
     }
 
+    #[rstest]
+    #[case::empty("")]
+    #[case::two_bytes("\u{301}")]
+    #[case::three_bytes("\u{200b}")]
+    fn cell_width_of_zero_width_symbol(#[case] symbol: &'static str) {
+        assert_eq!(Cell::new(symbol).cell_width(), 0);
+    }
+
     /// Image protocols keep a whole escape sequence in one symbol. Its unicode width says
     /// hundreds of columns, but the cell covers one, so it must not be reported as wide.
     #[test]

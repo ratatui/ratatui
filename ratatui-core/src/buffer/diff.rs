@@ -520,6 +520,33 @@ mod tests {
         assert_eq!(diff[1].2.symbol(), "z");
     }
 
+    /// The skipped glyph was never printed, so replacing it leaves the next column intact.
+    #[test]
+    fn replacing_skipped_wide_glyph_does_not_repaint_next_column() {
+        let mut prev = Buffer::with_lines(["abc"]);
+        prev.content[0].set_symbol("界");
+        prev.content[0].diff_option = CellDiffOption::Skip;
+        let next = Buffer::with_lines(["xbc"]);
+
+        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+
+        assert_eq!(diff, [(0, 0, &Cell::new("x"))]);
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::zero_width_space("\u{200b}")]
+    fn zero_width_cells_are_replaced(#[case] symbol: &'static str) {
+        let prev = Buffer::filled(Rect::new(0, 0, 3, 1), Cell::new(symbol));
+        let next = Buffer::with_lines(["abc"]);
+
+        let diff: CompactString = BufferDiff::new(&prev, &next)
+            .map(|(_, _, cell)| cell.symbol())
+            .collect();
+
+        assert_eq!(diff, "abc");
+    }
+
     #[test]
     fn always_update_cells_are_emitted_even_when_identical() {
         let mut prev = Buffer::with_lines(["abc"]);
