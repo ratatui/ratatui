@@ -503,13 +503,9 @@ impl Buffer {
         let mut remaining_width = self.area.right().saturating_sub(x).min(max_width);
         let string = string.as_ref();
         let style = style.into();
-        // Each printable ASCII byte is its own grapheme one cell wide, so writing the bytes
-        // straight into the row gives the same cells as the grapheme path below, without
-        // segmenting the string.
-        let is_printable_ascii = string
-            .bytes()
-            .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte));
-        if is_printable_ascii {
+        // Writing the bytes straight into the row gives the same cells as the grapheme path below,
+        // without segmenting the string.
+        if is_printable_ascii(string) {
             let width = string.len().min(usize::from(remaining_width));
             let start = self.index_of(x, y);
             let row = &mut self.content[start..start + width];
@@ -754,6 +750,13 @@ impl Buffer {
     pub fn diff_iter<'prev, 'next>(&'prev self, other: &'next Self) -> BufferDiff<'prev, 'next> {
         BufferDiff::new(self, other)
     }
+}
+
+/// Whether `text` has only printable ASCII characters, so that each byte is a grapheme one cell
+/// wide.
+pub(crate) fn is_printable_ascii(text: &str) -> bool {
+    text.bytes()
+        .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte))
 }
 
 impl<P: Into<Position>> Index<P> for Buffer {

@@ -5,7 +5,7 @@ use core::fmt;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::buffer::{Buffer, CellWidth};
+use crate::buffer::{Buffer, CellWidth, is_printable_ascii};
 use crate::layout::Rect;
 use crate::style::{Style, Styled};
 use crate::text::{Line, StyledGrapheme};
@@ -486,6 +486,10 @@ impl Widget for &Span<'_> {
             return;
         }
         let Rect { mut x, y, .. } = area;
+        if is_printable_ascii(&self.content) {
+            buf.set_stringn(x, y, &self.content, area.width.into(), self.style);
+            return;
+        }
         for (i, grapheme) in self.styled_graphemes(Style::default()).enumerate() {
             let symbol_width = grapheme.symbol.cell_width();
             // `area.right()` can be `u16::MAX`, so a saturating add could never pass it.
