@@ -34,14 +34,29 @@ impl CellWidth for str {
                 "control character passed to cell_width without filtering"
             );
             1
+        } else if is_box_drawing_or_block(self) {
+            1
         } else {
             self.width() as u16
         }
     }
 }
 
+/// Whether `symbol` is one character from U+2500 to U+259F, which are all one column wide.
+///
+/// Borders, gauges and charts are made of these, so they are worth recognizing without looking up
+/// their width in a table.
+const fn is_box_drawing_or_block(symbol: &str) -> bool {
+    matches!(
+        symbol.as_bytes(),
+        [0xE2, 0x94 | 0x95, _] | [0xE2, 0x96, 0x80..=0x9F]
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    use unicode_width::UnicodeWidthChar;
+
     use super::*;
 
     /// Halfwidth Katakana Voiced Sound Mark (dakuten).
@@ -61,6 +76,17 @@ mod tests {
     #[test]
     fn wide_char() {
         assert_eq!("あ".cell_width(), 2);
+    }
+
+    #[test]
+    fn box_drawing_and_blocks_are_one_column_wide() {
+        for c in '\u{2500}'..='\u{259F}' {
+            assert_eq!(c.width(), Some(1), "{c}");
+            assert!(is_box_drawing_or_block(c.encode_utf8(&mut [0; 4])), "{c}");
+        }
+        for symbol in ["\u{24FF}", "\u{25A0}", "─\u{301}", "", "a", "端"] {
+            assert!(!is_box_drawing_or_block(symbol), "{symbol}");
+        }
     }
 
     #[test]
