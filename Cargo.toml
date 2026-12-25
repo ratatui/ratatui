@@ -1,6 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["examples/apps/*", "examples/concepts/*", "ratatui", "ratatui-*", "xtask"]
+members = [
+  "examples/apps/*",
+  "examples/concepts/*",
+  "ratatui",
+  "ratatui-*",
+  # Already matched by `ratatui-*`, but Dependabot only expands globs that follow a `/`. It finds the
+  # other crates through their path dependencies. Without this line it drops ratatui-proptest from
+  # Cargo.lock.
+  "ratatui-proptest",
+  "xtask",
+]
 default-members = [
   "examples/apps/*",
   "examples/concepts/*",
