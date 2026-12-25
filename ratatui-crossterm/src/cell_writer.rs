@@ -1,5 +1,6 @@
 //! Writing cells to the terminal while tracking what it holds during a draw.
 
+use std::fmt;
 use std::io::{self, Write};
 
 use ratatui_core::buffer::{Cell, CellWidth};
@@ -10,8 +11,8 @@ use crate::crossterm::cursor::MoveTo;
 #[cfg(feature = "underline-color")]
 use crate::crossterm::style::SetUnderlineColor;
 use crate::crossterm::style::{
-    Attribute as CrosstermAttribute, Color as CrosstermColor, Colors as CrosstermColors, Print,
-    SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
+    Attribute as CrosstermAttribute, Color as CrosstermColor, Colored, Colors as CrosstermColors,
+    Print, SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor,
 };
 use crate::crossterm::{Command, QueueableCommand};
 use crate::{IntoCrossterm, attributes};
@@ -115,7 +116,7 @@ impl<'a, W: Write> CellWriter<'a, W> {
                 foreground: (fg != self.fg).then(|| fg.into_crossterm()),
                 background: (bg != self.bg).then(|| bg.into_crossterm()),
             };
-            self.queue(SetColors(colors))?;
+            self.queue(SetCellColors(colors))?;
             self.fg = fg;
             self.bg = bg;
         }
@@ -172,6 +173,51 @@ impl<'a, W: Write> CellWriter<'a, W> {
     }
 }
 
+/// [`SetColors`] without the cost of [`core::fmt`] for RGB colors, which a frame can hold thousands
+/// of.
+struct SetCellColors(CrosstermColors);
+
+impl Command for SetCellColors {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        let is_rgb = |color| matches!(color, None | Some(CrosstermColor::Rgb { .. }));
+        let CrosstermColors {
+            foreground,
+            background,
+        } = self.0;
+        if !is_rgb(foreground) || !is_rgb(background) || Colored::ansi_color_disabled_memoized() {
+            return SetColors(self.0).write_ansi(f);
+        }
+        let mut separator = "\x1b[";
+        for (code, color) in [("38;2", foreground), ("48;2", background)] {
+            if let Some(CrosstermColor::Rgb { r, g, b }) = color {
+                f.write_str(separator)?;
+                f.write_str(code)?;
+                for channel in [r, g, b] {
+                    write_channel(f, channel)?;
+                }
+                separator = ";";
+            }
+        }
+        f.write_char('m')
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        SetColors(self.0).execute_winapi()
+    }
+}
+
+/// Writes a semicolon and `channel` in decimal, all at once as each write has a cost.
+fn write_channel(f: &mut impl fmt::Write, channel: u8) -> fmt::Result {
+    let [hundreds, tens, ones] = [channel / 100, channel / 10 % 10, channel % 10].map(|n| b'0' + n);
+    let text: &[u8] = match channel {
+        0..=9 => &[b';', ones],
+        10..=99 => &[b';', tens, ones],
+        100..=255 => &[b';', hundreds, tens, ones],
+    };
+    f.write_str(str::from_utf8(text).expect("digits are ASCII"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU16;
@@ -207,6 +253,32 @@ mod tests {
             output.contains(&move_to),
             "expected `MoveTo(1, 0)` after a wide glyph, got: {output:?}"
         );
+    }
+
+    #[test]
+    fn set_cell_colors_matches_crossterm() {
+        let rgb = |r, g, b| Some(CrosstermColor::Rgb { r, g, b });
+        let mut colors = vec![None, Some(CrosstermColor::Reset), Some(CrosstermColor::Red)];
+        colors.extend((0..=255).map(|n| rgb(n, 255 - n, n / 2)));
+        for &foreground in &colors {
+            for &background in &colors {
+                let colors = CrosstermColors {
+                    foreground,
+                    background,
+                };
+                let (mut actual, mut expected) = (String::new(), String::new());
+                SetCellColors(colors).write_ansi(&mut actual).unwrap();
+                SetColors(colors).write_ansi(&mut expected).unwrap();
+                if colors
+                    != (CrosstermColors {
+                        foreground: None,
+                        background: None,
+                    })
+                {
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 
     #[test]
