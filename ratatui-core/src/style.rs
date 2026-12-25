@@ -632,7 +632,11 @@ impl Style {
 
     /// Preserves underline replacement for styles constructed directly or copied from cells,
     /// without changing the add/remove masks of other modifiers.
-    const fn normalize_underlines(mut self) -> Self {
+    #[inline]
+    pub(crate) const fn normalize_underlines(mut self) -> Self {
+        if !self.add_modifier.intersects(Modifier::ALL_UNDERLINES) {
+            return self;
+        }
         let removed = self.sub_modifier.intersection(Modifier::ALL_UNDERLINES);
         self = self.add_modifier(self.add_modifier.intersection(Modifier::ALL_UNDERLINES));
         self.add_modifier = self.add_modifier.difference(removed);
