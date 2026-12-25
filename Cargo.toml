@@ -129,3 +129,7 @@ use_self = "warn"
 [profile.bench]
 codegen-units = 1
 lto = true
+
+[patch.crates-io]
+# Temporary: crossterm::terminal::window_size_of is unreleased (crossterm-rs/crossterm#1257).
+crossterm = { git = "https://github.com/katzenpost/crossterm", branch = "fm/crossterm-size-of" }
