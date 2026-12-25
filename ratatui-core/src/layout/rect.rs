@@ -1,10 +1,9 @@
 #![warn(missing_docs)]
-use core::array::TryFromSliceError;
 use core::cmp::{max, min};
 use core::fmt;
 
 pub use self::iter::{Columns, Positions, Rows};
-use crate::layout::{Margin, Offset, Position, Size};
+use crate::layout::{LayoutError, Margin, Offset, Position, Size};
 
 mod iter;
 mod ops;
@@ -643,8 +642,8 @@ impl Rect {
     ///
     /// # Errors
     ///
-    /// Returns an error if the number of constraints is not equal to the length of the returned
-    /// array.
+    /// Returns [`LayoutError::WrongNumberOfRects`] if the number of constraints is not equal to the
+    /// length of the returned array, and [`LayoutError::Solver`] if the solver fails.
     ///
     /// # Examples
     ///
@@ -660,13 +659,10 @@ impl Rect {
     /// // or explicitly specify the number of constraints:
     /// let areas = area.try_layout::<2>(&layout)?;
     /// assert_eq!(areas, [Rect::new(0, 0, 10, 1), Rect::new(0, 1, 10, 9),]);
-    /// # Ok::<(), core::array::TryFromSliceError>(())
+    /// # Ok::<(), ratatui_core::layout::LayoutError>(())
     /// ``````
-    pub fn try_layout<const N: usize>(
-        self,
-        layout: &Layout,
-    ) -> Result<[Self; N], TryFromSliceError> {
-        layout.split(self).as_ref().try_into()
+    pub fn try_layout<const N: usize>(self, layout: &Layout) -> Result<[Self; N], LayoutError> {
+        layout.try_areas(self)
     }
 
     /// indents the x value of the `Rect` by a given `offset`
@@ -1173,8 +1169,12 @@ mod tests {
     #[test]
     fn try_layout_invalid_number_of_rects() {
         let layout = Layout::horizontal([Constraint::Length(1)]);
-        Rect::new(0, 0, 10, 10)
-            .try_layout::<3>(&layout)
-            .unwrap_err();
+        assert_eq!(
+            Rect::new(0, 0, 10, 10).try_layout::<3>(&layout),
+            Err(LayoutError::WrongNumberOfRects {
+                expected: 3,
+                found: 1
+            })
+        );
     }
 }
