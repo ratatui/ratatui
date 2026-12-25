@@ -5,6 +5,8 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
+use super::apps::{editor, log};
+
 const NO_WRAP_WIDTH: u16 = 200;
 const WRAP_WIDTH: u16 = 100;
 const PARAGRAPH_DEFAULT_HEIGHT: u16 = 50;
@@ -64,6 +66,28 @@ fn paragraph(c: &mut Criterion) {
     group.finish();
 }
 
+/// Renders one screen of short styled lines without wrapping, as editors and log viewers do.
+///
+/// The other benchmarks here render unstyled text, which has one span per line. Styled text has
+/// many, and the cost of each span only shows with those.
+fn styled_lines(c: &mut Criterion) {
+    let mut group = c.benchmark_group("paragraph/styled_lines");
+    let area = Rect::new(0, 0, 200, 50);
+    let texts = [
+        ("code", editor::code_lines(0, area.height)),
+        ("log", log::lines(log::ASCII, 0, area.height)),
+        ("log_unicode", log::lines(log::UNICODE, 0, area.height)),
+    ];
+    for (name, lines) in texts {
+        let paragraph = Paragraph::new(lines);
+        group.bench_function(name, |b| {
+            let mut buffer = Buffer::empty(area);
+            b.iter(|| black_box(&paragraph).render(area, &mut buffer));
+        });
+    }
+    group.finish();
+}
+
 /// Render the paragraph into a buffer with the given width.
 fn render(bencher: &mut Bencher, paragraph: &Paragraph, width: u16) {
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, PARAGRAPH_DEFAULT_HEIGHT));
@@ -89,4 +113,4 @@ fn random_lines(count: u16) -> String {
     fakeit::words::paragraph(count, sentence_count, word_count, "\n".into())
 }
 
-criterion_group!(benches, paragraph);
+criterion_group!(benches, paragraph, styled_lines);

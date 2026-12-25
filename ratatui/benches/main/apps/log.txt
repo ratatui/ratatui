@@ -1,0 +1,5 @@
+GET /api/v1/users/4821/sessions 200 in 12ms
+connection pool: 14 active, 6 idle, 0 waiting
+retrying upstream request to billing.internal:8443 after timeout (attempt 2 of 5)
+cache miss for key user:4821:preferences
+job reindex-search finished: 18204 documents in 3.2s, 0 errors, next run in 15 minutes
