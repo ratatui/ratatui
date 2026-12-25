@@ -1,6 +1,6 @@
 //! The [`CrosstermBackend`] and its [`Backend`] implementation.
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, IntoInnerError, Write};
 
 use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use ratatui_core::buffer::Cell;
@@ -154,11 +154,16 @@ where
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
-        let mut writer = CellWriter::new(&mut self.writer);
+        // A frame has thousands of small writes. `Stdout` searches each for a newline, which costs
+        // more than collecting them first.
+        let mut frame = BufWriter::new(&mut self.writer);
+        let mut writer = CellWriter::new(&mut frame);
         for (x, y, cell) in content {
             writer.write_cell(x, y, cell)?;
         }
-        writer.reset()
+        writer.reset()?;
+        frame.into_inner().map_err(IntoInnerError::into_error)?;
+        Ok(())
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
@@ -353,5 +358,32 @@ mod tests {
         backend.clear().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b[2J");
+    }
+
+    #[test]
+    fn draw_collects_small_writes() {
+        /// Counts writes, as each can be a system call.
+        struct CountWrites(usize);
+
+        impl Write for CountWrites {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut backend = CrosstermBackend::new(CountWrites(0));
+        let cells = [Cell::new("a"), Cell::new("b")];
+
+        backend
+            .draw([(0, 0, &cells[0]), (5, 1, &cells[1])].into_iter())
+            .unwrap();
+        Backend::flush(&mut backend).unwrap();
+
+        assert_eq!(backend.writer().0, 1);
     }
 }
