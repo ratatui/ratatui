@@ -24,6 +24,7 @@ This is a quick summary of the sections below:
     that implements the new `ScrollByRegion` trait
   - `HighlightSpacing` is split into `ListHighlightSpacing` and `TableHighlightSpacing`
   - `Paragraph::scroll` now accepts `(usize, usize)` instead of `(u16, u16)`
+  - `ParseColorError` is now a non-exhaustive enum
 - [v0.30.1](#v0301)
   - Adding `AsRef` impls for widgets may affect type inference in rare cases
   - MSRV is now 1.88.0
@@ -384,6 +385,20 @@ If you convert a `usize` to `u16`, pass the `usize` directly. Otherwise, store t
 For signed offsets, use `usize::try_from(offset).unwrap_or(0)`. Casting a negative value with
 `as usize` gives a very large offset. Integer variables without an explicit type are now inferred as
 `usize`, so a type error may appear away from the `scroll` call.
+
+### `ParseColorError` is now a non-exhaustive enum
+
+`ParseColorError` was a unit struct. It is now an enum whose variant says why parsing failed:
+`UnknownName`, `InvalidIndex` or `InvalidHex`. Code that constructs or matches the bare value no
+longer compiles:
+
+```diff
+-Err(ParseColorError) => ...
++Err(ParseColorError::UnknownName) => ...
++Err(_) => ...
+```
+
+The `Display` messages also changed, from "Failed to parse Colors" to one message per variant.
 
 ## [v0.30.1](https://github.com/ratatui/ratatui/releases/tag/ratatui-v0.30.1)
 

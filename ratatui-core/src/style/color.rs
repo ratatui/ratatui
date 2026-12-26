@@ -244,25 +244,64 @@ impl<'de> serde::Deserialize<'de> for Color {
     }
 }
 
-/// Error type indicating a failure to parse a color string.
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
-pub struct ParseColorError;
-
-impl fmt::Display for ParseColorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Failed to parse Colors")
-    }
+/// Error returned when a string can't be parsed as a [`Color`].
+///
+/// The parser decides which form the string is meant to be from its shape, and the
+/// variant reports what was wrong with that form:
+///
+/// - A string starting with `#` is a hex color. If it isn't valid, the error is
+///   [`InvalidHex`](Self::InvalidHex).
+/// - A string of digits is an indexed color. If it's above `255`, or has a `+` or `-` sign in
+///   front, the error is [`InvalidIndex`](Self::InvalidIndex).
+/// - Anything else is a color name. If it isn't a known name, the error is
+///   [`UnknownName`](Self::UnknownName).
+///
+/// # Examples
+///
+/// ```
+/// use std::str::FromStr;
+///
+/// use ratatui_core::style::{Color, ParseColorError};
+///
+/// assert_eq!(Color::from_str("#12345"), Err(ParseColorError::InvalidHex));
+/// assert_eq!(Color::from_str("256"), Err(ParseColorError::InvalidIndex));
+/// assert_eq!(Color::from_str("+5"), Err(ParseColorError::InvalidIndex));
+/// assert_eq!(Color::from_str("purple"), Err(ParseColorError::UnknownName));
+/// ```
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParseColorError {
+    /// The string is not one of the color names listed on [`Color`].
+    ///
+    /// This is also the error for any string that isn't hex or a number, such as an empty string
+    /// or a bare `+`.
+    #[error("unknown color name")]
+    UnknownName,
+    /// The string is a number but not an index from `0` to `255`.
+    ///
+    /// Indexes must be plain digits, so a number with a sign, such as `+5` or `-5`, is invalid
+    /// even when its value is in range. Leading zeros are allowed: `005` is `Indexed(5)`.
+    #[error("color index must be a number from 0 to 255")]
+    InvalidIndex,
+    /// The string starts with `#` but isn't followed by exactly 6 hex digits.
+    ///
+    /// Digits may be upper or lower case. The 3-digit shorthand (`#fff`) and an alpha channel
+    /// (`#ffffff00`) aren't supported, and nor is a sign inside the digits (`#+f+f+f`).
+    #[error("hex color must be `#` followed by 6 hex digits")]
+    InvalidHex,
 }
-
-impl core::error::Error for ParseColorError {}
 
 /// Converts a string representation to a `Color` instance.
 ///
 /// The `from_str` function attempts to parse the given string and convert it to the corresponding
-/// `Color` variant. It supports named colors, RGB values, and indexed colors. If the string cannot
-/// be parsed, a `ParseColorError` is returned.
+/// `Color` variant. It accepts three forms:
 ///
-/// See the [`Color`] documentation for more information on the supported color names.
+/// - A color name, such as `blue` or `light-red`. See [`Color`] for the supported names.
+/// - An indexed color: a number from `0` to `255` written as plain digits, such as `10`.
+/// - An RGB color: `#` followed by exactly 6 hex digits, such as `#FF0000`.
+///
+/// If the string can't be parsed, the [`ParseColorError`] variant says which form was expected
+/// and what was wrong with it.
 ///
 /// # Examples
 ///
@@ -318,29 +357,47 @@ impl FromStr for Color {
                 "lightmagenta" => Self::LightMagenta,
                 "lightcyan" => Self::LightCyan,
                 "white" => Self::White,
-                _ => parse_hex_color(s)
-                    .or_else(|| parse_indexed_color(s))
-                    .ok_or(ParseColorError)?,
+                _ => parse_color_code(s)?,
             },
         )
     }
 }
 
-fn parse_hex_color(input: &str) -> Option<Color> {
-    let hex = input.strip_prefix('#')?;
-    // Check the digits ourselves, as `from_str_radix` also accepts a leading `+`.
-    if hex.len() != 6 || hex.bytes().any(|b| !b.is_ascii_hexdigit()) {
-        return None;
+/// Parses a string that isn't a color name, choosing hex or indexed by its shape so the error
+/// describes the form the caller was attempting.
+fn parse_color_code(input: &str) -> Result<Color, ParseColorError> {
+    if let Some(hex) = input.strip_prefix('#') {
+        return parse_hex_color(hex);
     }
-    u32::from_str_radix(hex, 16).ok().map(Color::from_u32)
+    // A signed number is still meant as an index, so report it as one.
+    let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
+    if !unsigned.is_empty() && unsigned.bytes().all(|b| b.is_ascii_digit()) {
+        return parse_indexed_color(input);
+    }
+    Err(ParseColorError::UnknownName)
 }
 
-fn parse_indexed_color(input: &str) -> Option<Color> {
+fn parse_hex_color(hex: &str) -> Result<Color, ParseColorError> {
+    // Check the digits ourselves, as `from_str_radix` also accepts a leading `+`.
+    if hex.len() != 6 || hex.bytes().any(|b| !b.is_ascii_hexdigit()) {
+        return Err(ParseColorError::InvalidHex);
+    }
+    u32::from_str_radix(hex, 16)
+        .ok()
+        .map(Color::from_u32)
+        .ok_or(ParseColorError::InvalidHex)
+}
+
+fn parse_indexed_color(input: &str) -> Result<Color, ParseColorError> {
     // Check the digits ourselves, as `u8::from_str` also accepts a leading `+`.
     if input.bytes().any(|b| !b.is_ascii_digit()) {
-        return None;
+        return Err(ParseColorError::InvalidIndex);
     }
-    input.parse().ok().map(Color::Indexed)
+    input
+        .parse()
+        .ok()
+        .map(Color::Indexed)
+        .ok_or(ParseColorError::InvalidIndex)
 }
 
 impl fmt::Display for Color {
@@ -517,7 +574,6 @@ mod tests {
 
     #[cfg(feature = "palette")]
     use palette::{Hsl, Hsluv};
-    #[cfg(feature = "palette")]
     use rstest::rstest;
     #[cfg(feature = "serde")]
     use serde::de::{Deserialize, IntoDeserializer};
@@ -669,6 +725,22 @@ mod tests {
                 "bad color: '{bad_color}'"
             );
         }
+    }
+
+    #[rstest]
+    #[case::unknown_name("invalid_color", ParseColorError::UnknownName)]
+    #[case::empty("", ParseColorError::UnknownName)]
+    #[case::plus_sign("+5", ParseColorError::InvalidIndex)]
+    #[case::minus_sign("-5", ParseColorError::InvalidIndex)]
+    #[case::sign_only("+", ParseColorError::UnknownName)]
+    #[case::index_too_large("256", ParseColorError::InvalidIndex)]
+    #[case::hex_too_short("#12345", ParseColorError::InvalidHex)]
+    #[case::hex_too_long("#abcdef00", ParseColorError::InvalidHex)]
+    #[case::hex_bad_digit("#gg0000", ParseColorError::InvalidHex)]
+    #[case::hex_signed("#+f+f+f", ParseColorError::InvalidHex)]
+    #[case::hex_multibyte("#1🦀2", ParseColorError::InvalidHex)]
+    fn parse_error_kind(#[case] input: &str, #[case] expected: ParseColorError) {
+        assert_eq!(Color::from_str(input), Err(expected));
     }
 
     #[test]
