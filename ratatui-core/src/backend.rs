@@ -183,15 +183,15 @@ pub trait Backend {
     /// See also [`show_cursor`].
     /// # Example
     ///
-    /// ```rust,ignore
-    /// # use ratatui::backend::{TestBackend};
+    /// ```rust
+    /// # use ratatui_core::backend::TestBackend;
     /// # let mut backend = TestBackend::new(80, 25);
-    /// use ratatui::backend::Backend;
+    /// use ratatui_core::backend::Backend;
     ///
     /// backend.hide_cursor()?;
     /// // do something with hidden cursor
     /// backend.show_cursor()?;
-    /// # std::io::Result::Ok(())
+    /// # Ok::<(), core::convert::Infallible>(())
     /// ```
     ///
     /// [`show_cursor`]: Self::show_cursor
@@ -220,14 +220,14 @@ pub trait Backend {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// # use ratatui::backend::{TestBackend};
+    /// ```rust
+    /// # use ratatui_core::backend::TestBackend;
     /// # let mut backend = TestBackend::new(80, 25);
-    /// use ratatui::{backend::Backend, layout::Position};
+    /// use ratatui_core::{backend::Backend, layout::Position};
     ///
     /// backend.set_cursor_position(Position { x: 10, y: 20 })?;
     /// assert_eq!(backend.get_cursor_position()?, Position { x: 10, y: 20 });
-    /// # std::io::Result::Ok(())
+    /// # Ok::<(), core::convert::Infallible>(())
     /// ```
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Self::Error>;
 
@@ -297,13 +297,13 @@ pub trait Backend {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// # use ratatui::backend::{TestBackend};
+    /// ```rust
+    /// # use ratatui_core::backend::TestBackend;
     /// # let mut backend = TestBackend::new(80, 25);
-    /// use ratatui::backend::Backend;
+    /// use ratatui_core::backend::Backend;
     ///
     /// backend.clear()?;
-    /// # std::io::Result::Ok(())
+    /// # Ok::<(), core::convert::Infallible>(())
     /// ```
     fn clear(&mut self) -> Result<(), Self::Error>;
 
@@ -321,13 +321,13 @@ pub trait Backend {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// # use ratatui::{backend::{TestBackend}};
+    /// ```rust
+    /// # use ratatui_core::backend::TestBackend;
     /// # let mut backend = TestBackend::new(80, 25);
-    /// use ratatui::backend::{Backend, ClearType};
+    /// use ratatui_core::backend::{Backend, ClearType};
     ///
     /// backend.clear_region(ClearType::All)?;
-    /// # std::io::Result::Ok(())
+    /// # Ok::<(), core::convert::Infallible>(())
     /// ```
     ///
     /// # Errors
@@ -344,13 +344,13 @@ pub trait Backend {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// # use ratatui::{backend::{TestBackend}};
+    /// ```rust
+    /// # use ratatui_core::backend::TestBackend;
     /// # let backend = TestBackend::new(80, 25);
-    /// use ratatui::{backend::Backend, layout::Size};
+    /// use ratatui_core::{backend::Backend, layout::Size};
     ///
     /// assert_eq!(backend.size()?, Size::new(80, 25));
-    /// # Result::Ok(())
+    /// # Ok::<(), core::convert::Infallible>(())
     /// ```
     fn size(&self) -> Result<Size, Self::Error>;
 
