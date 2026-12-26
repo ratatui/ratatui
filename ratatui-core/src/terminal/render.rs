@@ -292,27 +292,55 @@ impl<B: Backend> Terminal<B> {
         &mut self,
         cursor_position: Option<Position>,
     ) -> Result<CompletedFrame<'_>, B::Error> {
+        // When the cursor is known to be visible and this frame changes any cells, hide it
+        // before the diff is written so the caret does not ride across the cells being
+        // written. Visibility is restored below, after the frame is on screen. An unchanged
+        // frame writes no cells, so the cursor is left untouched in that case.
+        let frame_changed = self.buffers[1 - self.current] != self.buffers[self.current];
+        let temporarily_hidden =
+            frame_changed && self.cursor_visibility == CursorVisibility::Visible;
+        if temporarily_hidden {
+            self.backend.hide_cursor()?;
+        }
+
         // Apply the buffer diff to the backend (this is the terminal's "flush" step, distinct
         // from `Backend::flush` below which flushes the backend's output).
         self.flush()?;
 
         // The cursor position can only be changed after the frame is flushed to stdout.
         match cursor_position {
-            None => self.hide_cursor()?,
-            Some(position) => {
-                // Only emit `Show` when the cursor is not known to be visible. Re-showing an
-                // already-visible cursor is a redundant escape sequence that some terminals treat
-                // as a hint to re-arm the cursor blink, so it is skipped when the cursor is
-                // already known to be visible. When the visibility is `Unknown` (initial state or
-                // after a direct backend mutation) or `Hidden`, a `Show` is emitted for safety.
-                //
-                // The backend is called directly rather than via [`Terminal::show_cursor`] so the
-                // `Visible` state is only recorded after the flush below succeeds; a failure that
-                // leaves the cursor's visibility unknown must not be mistaken for `Visible`.
-                if self.cursor_visibility != CursorVisibility::Visible {
-                    self.backend.show_cursor()?;
+            None => {
+                if temporarily_hidden {
+                    // The cursor was already hidden above; only the tracked state remains to
+                    // be updated.
+                    self.cursor_visibility = CursorVisibility::Hidden;
+                } else {
+                    self.hide_cursor()?;
                 }
-                self.set_cursor_position(position)?;
+            }
+            Some(position) => {
+                if temporarily_hidden {
+                    // Position the caret before showing it, so it never becomes visible at
+                    // the position it had while the previous frame was on screen.
+                    self.set_cursor_position(position)?;
+                    self.backend.show_cursor()?;
+                } else {
+                    // Only emit `Show` when the cursor is not known to be visible. Re-showing an
+                    // already-visible cursor is a redundant escape sequence that some terminals
+                    // treat as a hint to re-arm the cursor blink, so it is skipped when the cursor
+                    // is already known to be visible. When the visibility is `Unknown` (initial
+                    // state or after a direct backend mutation) or `Hidden`, a `Show` is emitted
+                    // for safety.
+                    //
+                    // The backend is called directly rather than via [`Terminal::show_cursor`] so
+                    // the `Visible` state is only recorded after the flush below succeeds; a
+                    // failure that leaves the cursor's visibility unknown must not be mistaken for
+                    // `Visible`.
+                    if self.cursor_visibility != CursorVisibility::Visible {
+                        self.backend.show_cursor()?;
+                    }
+                    self.set_cursor_position(position)?;
+                }
             }
         }
 
