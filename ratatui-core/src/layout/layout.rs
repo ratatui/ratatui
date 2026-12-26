@@ -975,8 +975,16 @@ impl Layout {
         configure_fill_constraints(&mut solver, &segments, constraints, flex)?;
 
         if !flex.is_legacy() {
-            for [left, right] in segments.iter().array_windows() {
-                solver.add_constraint(left.has_size(right, ALL_SEGMENT_GROW))?;
+            // `configure_fill_constraints` already decides how `Fill` and `Min` segments share
+            // space. Its rules only just outweigh these when the weights add up to a lot, so keep
+            // them apart.
+            for [(left_constraint, left), (right_constraint, right)] in
+                constraints.iter().zip(&segments).array_windows()
+            {
+                let grows = |constraint: &Constraint| constraint.is_fill() || constraint.is_min();
+                if !grows(left_constraint) && !grows(right_constraint) {
+                    solver.add_constraint(left.has_size(right, ALL_SEGMENT_GROW))?;
+                }
             }
         }
 
@@ -1114,7 +1122,7 @@ fn configure_flex_constraints(
         Flex::SpaceAround => {
             if spacers.len() <= 2 {
                 // If there are two or less spacers, fallback to Flex::SpaceEvenly
-                for [left, right] in spacers.iter().array_combinations() {
+                for [left, right] in spacers.iter().array_windows() {
                     solver.add_constraint(left.has_size(right, SPACER_SIZE_EQ))?;
                 }
                 for spacer in spacers {
@@ -1127,7 +1135,7 @@ fn configure_flex_constraints(
                 let (last, middle) = rest.split_last().unwrap();
 
                 // All middle spacers should be equal in size
-                for [left, right] in middle.iter().array_combinations() {
+                for [left, right] in middle.iter().array_windows() {
                     solver.add_constraint(left.has_size(right, SPACER_SIZE_EQ))?;
                 }
 
@@ -1148,7 +1156,10 @@ fn configure_flex_constraints(
         // All spacers are the same size and will grow to fill any remaining space after the
         // constraints are satisfied
         Flex::SpaceEvenly => {
-            for [left, right] in spacers.iter().array_combinations() {
+            // The first and last spacers can't be negative, as they would leave the area, so
+            // neither can the spacers that have to match them.
+            let spacing = spacing.max(0);
+            for [left, right] in spacers.iter().array_windows() {
                 solver.add_constraint(left.has_size(right, SPACER_SIZE_EQ))?;
             }
             for spacer in spacers {
@@ -1162,7 +1173,7 @@ fn configure_flex_constraints(
         // The first and last spacers are zero size, except for a single segment where the last
         // spacer grows so the segment falls back to start alignment.
         Flex::SpaceBetween => {
-            for [left, right] in spacers_except_first_and_last.iter().array_combinations() {
+            for [left, right] in spacers_except_first_and_last.iter().array_windows() {
                 solver.add_constraint(left.has_size(right.size(), SPACER_SIZE_EQ))?;
             }
             for spacer in spacers_except_first_and_last {
@@ -1225,38 +1236,58 @@ fn configure_flex_constraints(
 /// └──────┘└────────────┘
 ///
 /// `size == base_element * scaling_factor`
+///
+/// Each segment is linked to the next one in order of minimum size, then weight, so the number of
+/// rules grows with the number of segments and not with its square. The order matters: in
+/// `[Min(0), Min(50), Min(0)]`, linking the segments in layout order would leave the outer two
+/// joined only through the middle one. Its size is fixed at 50, so any split of the remaining space
+/// between them would be equally good.
 fn configure_fill_constraints(
     solver: &mut Solver,
     segments: &[Element],
     constraints: &[Constraint],
     flex: Flex,
 ) -> Result<(), AddConstraintError> {
-    for [
-        (&left_constraint, &left_segment),
-        (&right_constraint, &right_segment),
-    ] in constraints
+    let growing = constraints
         .iter()
-        .zip(segments.iter())
-        .filter(|(c, _)| c.is_fill() || (!flex.is_legacy() && c.is_min()))
-        .array_combinations()
-    {
-        let left_scaling_factor = match left_constraint {
-            Constraint::Fill(scale) => f64::from(scale).max(1e-6),
-            Constraint::Min(_) => 1.0,
-            _ => unreachable!(),
-        };
-        let right_scaling_factor = match right_constraint {
-            Constraint::Fill(scale) => f64::from(scale).max(1e-6),
-            Constraint::Min(_) => 1.0,
-            _ => unreachable!(),
-        };
+        .zip(segments)
+        .filter_map(|(constraint, &segment)| match *constraint {
+            Constraint::Fill(weight) => Some(GrowingSegment {
+                min: 0,
+                weight: f64::from(weight).max(1e-6),
+                segment,
+            }),
+            Constraint::Min(min) if !flex.is_legacy() => Some(GrowingSegment {
+                min,
+                weight: 1.0,
+                segment,
+            }),
+            _ => None,
+        })
+        .sorted_by(|left, right| {
+            let by_min = left.min.cmp(&right.min);
+            by_min.then(left.weight.total_cmp(&right.weight))
+        })
+        .collect_vec();
+    for [left, right] in growing.iter().array_windows() {
+        // Scale the larger weight down, so that every link has the same strength.
+        let largest_weight = left.weight.max(right.weight);
         solver.add_constraint(
-            (right_scaling_factor * left_segment.size())
+            (right.weight / largest_weight * left.segment.size())
                 | EQ(GROW)
-                | (left_scaling_factor * right_segment.size()),
+                | (left.weight / largest_weight * right.segment.size()),
         )?;
     }
     Ok(())
+}
+
+/// A segment that grows into the remaining space.
+struct GrowingSegment {
+    /// The size the segment can't shrink below.
+    min: u16,
+    /// The segment's share of the remaining space, relative to the other growing segments.
+    weight: f64,
+    segment: Element,
 }
 
 // Used instead of `f64::round` directly, to provide fallback for `no_std`.
@@ -2592,6 +2623,24 @@ mod tests {
                 .map(|r| r.left()..r.right())
                 .collect_vec();
             assert_eq!(ranges, expected);
+        }
+
+        /// Segments that aren't held at their minimum share the remaining space, wherever they are.
+        #[rstest]
+        #[case::min_between_mins(vec![Min(0), Min(50), Min(0)], vec![25, 50, 25])]
+        #[case::min_between_fills(vec![Fill(1), Min(50), Fill(1)], vec![25, 50, 25])]
+        #[case::two_mins(vec![Min(0), Min(35), Min(0), Min(35), Min(0)], vec![10, 35, 10, 35, 10])]
+        #[case::weights(vec![Fill(1), Min(40), Fill(3), Min(0)], vec![12, 40, 36, 12])]
+        #[case::zero_weights(vec![Fill(0), Fill(1), Fill(0), Fill(4)], vec![0, 20, 0, 80])]
+        #[case::large_weight(vec![Min(10), Min(20), Fill(1000)], vec![10, 20, 70])]
+        #[case::too_large(vec![Min(90), Min(10), Min(90)], vec![45, 10, 45])]
+        fn growing_segments_share_space(
+            #[case] constraints: Vec<Constraint>,
+            #[case] expected: Vec<u16>,
+        ) {
+            let segments = Layout::horizontal(constraints).split(Rect::new(0, 0, 100, 1));
+            let widths = segments.iter().map(|segment| segment.width).collect_vec();
+            assert_eq!(widths, expected);
         }
 
         #[rstest]
