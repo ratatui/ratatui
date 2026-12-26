@@ -458,6 +458,12 @@ impl Style {
     /// but is only implemented in the crossterm backend and enabled by the `underline-color`
     /// feature flag.
     ///
+    /// Some versions of macOS Terminal.app [blink instead of displaying the underline color].
+    /// If this happens, omit the call to `underline_color` and keep [`Modifier::UNDERLINED`]
+    /// for a plain underline.
+    ///
+    /// [blink instead of displaying the underline color]: https://github.com/ratatui/ratatui/issues/1346
+    ///
     /// See
     /// [Wikipedia](https://en.wikipedia.org/wiki/ANSI_escape_code#SGR_(Select_Graphic_Rendition)_parameters)
     /// code `58` and `59` for more information.
