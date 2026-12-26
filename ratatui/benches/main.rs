@@ -1,4 +1,5 @@
 pub mod main {
+    pub mod apps;
     pub mod barchart;
     pub mod block;
     pub mod buffer;
@@ -6,6 +7,7 @@ pub mod main {
     pub mod chart;
     pub mod constraints;
     pub mod crossterm;
+    pub mod frame;
     pub mod from_string;
     pub mod gauge;
     pub mod line;
@@ -24,6 +26,7 @@ criterion::criterion_main!(
     barchart::benches,
     block::benches,
     canvas::benches,
+    frame::benches,
     from_string::benches,
     buffer::benches,
     chart::benches,
