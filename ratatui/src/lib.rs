@@ -548,7 +548,9 @@ pub use crate::init::{
 
 /// Re-exports for the backend implementations.
 pub mod backend {
-    pub use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, TestBackend, WindowSize};
+    pub use ratatui_core::backend::{
+        Backend, ClearType, ColoredDisplay, ScrollByRegion, TestBackend, WindowSize,
+    };
     #[cfg(any(feature = "crossterm_0_28", feature = "crossterm_0_29"))]
     pub use ratatui_crossterm::{CrosstermBackend, FromCrossterm, IntoCrossterm};
     #[cfg(feature = "termina")]

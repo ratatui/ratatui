@@ -110,7 +110,7 @@ use crate::buffer::Cell;
 use crate::layout::{Position, Size};
 
 mod test;
-pub use self::test::TestBackend;
+pub use self::test::{ColoredDisplay, TestBackend};
 
 /// Defines which region of the terminal's visible display area is cleared.
 ///
