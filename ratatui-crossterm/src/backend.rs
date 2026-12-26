@@ -75,6 +75,9 @@ use crate::{FromCrossterm, IntoCrossterm};
 pub struct CrosstermBackend<W: Write> {
     /// The writer used to send commands to the terminal.
     writer: W,
+    /// Queries the size of the writer's own terminal. Set by [`CrosstermBackend::for_terminal`];
+    /// otherwise the size comes from [`terminal::size`] and [`terminal::window_size`].
+    writer_size: WriterSize<W>,
 }
 
 impl<W> CrosstermBackend<W>
@@ -98,7 +101,42 @@ where
     /// let backend = CrosstermBackend::new(stdout());
     /// ```
     pub const fn new(writer: W) -> Self {
-        Self { writer }
+        Self {
+            writer,
+            writer_size: WriterSize(None),
+        }
+    }
+
+    /// Creates a new `CrosstermBackend` that reports the size of the writer's own terminal.
+    ///
+    /// A backend made with [`new`](Self::new) asks Crossterm for the size of the process's
+    /// terminal, which opens `/dev/tty` on every call. This one asks the terminal open on `writer`
+    /// instead, so it reports the right size when the application drives a terminal other than its
+    /// controlling one, such as a pty it manages, or runs in a sandbox that cannot open `/dev/tty`.
+    ///
+    /// [`size`](Backend::size) and [`window_size`](Backend::window_size) return an error if
+    /// `writer` is not a terminal.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use std::fs::File;
+    ///
+    /// use ratatui_crossterm::CrosstermBackend;
+    ///
+    /// let tty = File::options().read(true).write(true).open("/dev/tty")?;
+    /// let backend = CrosstermBackend::for_terminal(tty);
+    /// # std::io::Result::Ok(())
+    /// ```
+    #[cfg(all(unix, feature = "crossterm_0_29"))]
+    pub const fn for_terminal(writer: W) -> Self
+    where
+        W: std::os::fd::AsFd,
+    {
+        Self {
+            writer,
+            writer_size: WriterSize(Some(writer_window_size::<W>)),
+        }
     }
 
     /// Gets the writer.
@@ -127,6 +165,34 @@ where
         self.writer.execute(command)?;
         Ok(())
     }
+}
+
+/// How a [`CrosstermBackend`] asks the writer's own terminal for its size, if it does.
+///
+/// Only [`CrosstermBackend::for_terminal`] sets it, always to `writer_window_size::<W>`, so two
+/// values are equal when both are set or both are unset. Comparing the function pointers instead
+/// would not be reliable.
+#[derive(Debug, Default, Clone)]
+struct WriterSize<W>(Option<fn(&W) -> io::Result<terminal::WindowSize>>);
+
+impl<W> PartialEq for WriterSize<W> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.is_some() == other.0.is_some()
+    }
+}
+
+impl<W> Eq for WriterSize<W> {}
+
+impl<W> core::hash::Hash for WriterSize<W> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.0.is_some().hash(state);
+    }
+}
+
+/// Queries the size of the terminal open on `writer`.
+#[cfg(all(unix, feature = "crossterm_0_29"))]
+fn writer_window_size<W: std::os::fd::AsFd>(writer: &W) -> io::Result<terminal::WindowSize> {
+    terminal::window_size_of(writer)
 }
 
 impl<W> Write for CrosstermBackend<W>
@@ -203,11 +269,20 @@ where
     }
 
     fn size(&self) -> io::Result<Size> {
-        terminal::size().map(Size::from)
+        match self.writer_size.0 {
+            Some(writer_size) => {
+                writer_size(&self.writer).map(|size| Size::new(size.columns, size.rows))
+            }
+            None => terminal::size().map(Size::from),
+        }
     }
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
-        terminal::window_size().map(WindowSize::from_crossterm)
+        match self.writer_size.0 {
+            Some(writer_size) => writer_size(&self.writer),
+            None => terminal::window_size(),
+        }
+        .map(WindowSize::from_crossterm)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -353,5 +428,16 @@ mod tests {
         backend.clear().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b[2J");
+    }
+
+    #[cfg(all(unix, feature = "crossterm_0_29"))]
+    #[test]
+    fn for_terminal_asks_the_writer_not_the_process_terminal() {
+        // /dev/null is not a terminal. A backend that fell back to /dev/tty or the standard
+        // streams could still report a size here.
+        let mut backend = CrosstermBackend::for_terminal(std::fs::File::open("/dev/null").unwrap());
+
+        assert!(backend.size().is_err());
+        assert!(backend.window_size().is_err());
     }
 }
