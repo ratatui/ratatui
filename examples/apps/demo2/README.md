@@ -1,6 +1,6 @@
 ## Demo2
 
-This is the demo example from the main README and crate page. Source: [demo2](./demo2/).
+This is the demo example from the main README and crate page. Source: [demo2](./src/).
 
 ```shell
 cargo run -p demo2
