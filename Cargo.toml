@@ -56,7 +56,7 @@ instability = "0.3.7"
 jiff = { version = "1.0.0", default-features = false }
 itertools = { version = "0.16", default-features = false, features = ["use_alloc"] }
 kasuari = { version = "0.4.14", default-features = false }
-line-clipping = "0.3.8"
+line-clipping = "0.3.9"
 lru = "0.19.0"
 octocrab = "0.55"
 palette = { version = "0.7.7", default-features = false, features = ["libm"] }

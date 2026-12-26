@@ -40,4 +40,13 @@ proptest! {
             prop_assert!(segment.is_empty() || area.intersection(*segment) == *segment);
         }
     }
+
+    #[test]
+    fn segments_are_in_order(layout in layout(), gap in size(), area in area()) {
+        let segments = layout.spacing(gap).split(area);
+        for pair in segments.windows(2) {
+            let is_before = pair[0].right() <= pair[1].left() || pair[0].bottom() <= pair[1].top();
+            prop_assert!(is_before, "{} overlaps {}", pair[0], pair[1]);
+        }
+    }
 }
