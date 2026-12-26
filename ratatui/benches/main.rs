@@ -14,6 +14,7 @@ pub mod main {
     pub mod list;
     pub mod paragraph;
     pub mod rect;
+    pub mod scrollbar;
     pub mod sparkline;
     pub mod stored_text;
     pub mod table;
@@ -42,4 +43,5 @@ criterion::criterion_main!(
     crossterm::benches,
     gauge::benches,
     tabs::benches,
+    scrollbar::benches,
 );
