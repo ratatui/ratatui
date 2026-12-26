@@ -160,10 +160,7 @@ impl<B: ScrollByRegion> Terminal<B> {
                 self.backend
                     .scroll_region_down(viewport_top..viewport_bottom + to_draw, to_draw)?;
                 buffer = self.draw_lines_over_cleared(viewport_top, to_draw, buffer)?;
-                self.set_viewport_area(Rect {
-                    y: viewport_top + to_draw,
-                    ..self.viewport_area
-                });
+                self.translate_viewport_y(viewport_top + to_draw);
                 height -= to_draw;
             }
         }
@@ -624,5 +621,67 @@ mod tests {
         terminal
             .backend()
             .assert_scrollback_lines(["INSERTED00", "INSERTED01"]);
+    }
+
+    #[test]
+    fn insert_before_shifted_viewport_updates_distinct_rows_on_next_draw() {
+        let mut backend = TestBackend::new(10, 10);
+        backend
+            .set_cursor_position(Position { x: 0, y: 1 })
+            .unwrap();
+        let mut terminal = Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport: Viewport::Inline(4),
+            },
+        )
+        .unwrap();
+
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                for (offset, line) in ["XXXXXXXXXX", "YYYYYYYYYY", "ZZZZZZZZZZ", "WWWWWWWWWW"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    frame
+                        .buffer
+                        .set_string(area.x, area.y + offset as u16, line, Style::default());
+                }
+            })
+            .unwrap();
+
+        terminal
+            .insert_before(1, |buf| {
+                buf.set_string(0, 0, "INSERTED00", Style::default());
+            })
+            .unwrap();
+
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                for (offset, line) in ["YYYYYYYYYY", "ZZZZZZZZZZ", "WWWWWWWWWW", "VVVVVVVVVV"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    frame
+                        .buffer
+                        .set_string(area.x, area.y + offset as u16, line, Style::default());
+                }
+            })
+            .unwrap();
+
+        terminal.backend().assert_buffer_lines([
+            "          ",
+            "INSERTED00",
+            "YYYYYYYYYY",
+            "ZZZZZZZZZZ",
+            "WWWWWWWWWW",
+            "VVVVVVVVVV",
+            "          ",
+            "          ",
+            "          ",
+            "          ",
+        ]);
     }
 }
