@@ -257,6 +257,7 @@ pub struct Block<'a> {
 ///     .title("Bottom Title");
 /// ```
 #[derive(Debug, Default, Display, EnumString, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TitlePosition {
     /// Position the title at the top of the block.
     #[default]

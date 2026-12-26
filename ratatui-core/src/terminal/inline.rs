@@ -26,9 +26,7 @@ impl<B: Backend> Terminal<B> {
     /// ```rust,ignore
     /// use ratatui::{Terminal, TerminalOptions, Viewport};
     ///
-    /// let mut terminal = Terminal::with_options(backend, TerminalOptions {
-    ///     viewport: Viewport::Inline(8),
-    /// })?;
+    /// let mut terminal = Terminal::with_options(backend, TerminalOptions::default().viewport(Viewport::Inline(8)))?;
     ///
     /// // Later, resize the viewport to 12 lines
     /// terminal.set_viewport_height(12)?;
@@ -165,9 +163,7 @@ mod tests {
         let area = Rect::new(1, 2, 3, 4);
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(area),
-            },
+            TerminalOptions::default().viewport(Viewport::Fixed(area)),
         )
         .unwrap();
 
@@ -183,9 +179,7 @@ mod tests {
         backend.set_cursor_position(Position::new(0, 2)).unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -215,9 +209,7 @@ mod tests {
         backend.set_cursor_position(Position::new(0, 1)).unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -274,9 +266,7 @@ mod tests {
         backend.set_cursor_position(Position::new(0, 7)).unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -292,9 +282,7 @@ mod tests {
         backend.set_cursor_position(Position::new(0, 2)).unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(3)),
         )
         .unwrap();
 
@@ -318,9 +306,7 @@ mod tests {
         backend.set_cursor_position(Position::new(0, 2)).unwrap();
         let mut terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(5),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(5)),
         )
         .unwrap();
 

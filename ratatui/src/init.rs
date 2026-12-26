@@ -132,9 +132,7 @@
 //! use ratatui::widgets::Widget;
 //! use ratatui::{TerminalOptions, Viewport};
 //!
-//! let options = TerminalOptions {
-//!     viewport: Viewport::Inline(10),
-//! };
+//! let options = TerminalOptions::default().viewport(Viewport::Inline(10));
 //!
 //! let mut terminal = ratatui::init_with_options(options);
 //!
@@ -159,9 +157,7 @@
 //! ratatui::restore();
 //!
 //! // Using try_init_with_options() - returns Result for custom error handling
-//! let options = TerminalOptions {
-//!     viewport: Viewport::Inline(10),
-//! };
+//! let options = TerminalOptions::default().viewport(Viewport::Inline(10));
 //! let mut terminal = ratatui::try_init_with_options(options)?;
 //! terminal.draw(|frame| {
 //!     frame.render_widget("Inline UI", frame.area());
@@ -357,9 +353,7 @@ where
 /// use ratatui::{TerminalOptions, Viewport};
 ///
 /// fn main() -> std::io::Result<()> {
-///     let options = TerminalOptions {
-///         viewport: Viewport::Inline(8),
-///     };
+///     let options = TerminalOptions::default().viewport(Viewport::Inline(8));
 ///     ratatui::run_with_options(options, |terminal| {
 ///         loop {
 ///             terminal.draw(|frame| {
@@ -509,9 +503,7 @@ pub fn try_init() -> io::Result<DefaultTerminal> {
 /// ```rust,no_run
 /// use ratatui::{TerminalOptions, Viewport};
 ///
-/// let options = TerminalOptions {
-///     viewport: Viewport::Inline(5),
-/// };
+/// let options = TerminalOptions::default().viewport(Viewport::Inline(5));
 /// let terminal = ratatui::init_with_options(options);
 /// ```
 pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
@@ -551,9 +543,7 @@ pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
 /// ```no_run
 /// use ratatui::{TerminalOptions, Viewport};
 ///
-/// let options = TerminalOptions {
-///     viewport: Viewport::Inline(5),
-/// };
+/// let options = TerminalOptions::default().viewport(Viewport::Inline(5));
 /// let terminal = ratatui::try_init_with_options(options)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```

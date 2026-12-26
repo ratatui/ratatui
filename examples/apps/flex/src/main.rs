@@ -532,6 +532,7 @@ const fn color_for_constraint(constraint: Constraint, theme: Theme) -> Color {
         Constraint::Percentage(_) => theme.percentage_bg,
         Constraint::Ratio(_, _) => theme.ratio_bg,
         Constraint::Fill(_) => theme.fill_bg,
+        _ => Color::DarkGray,
     }
 }
 

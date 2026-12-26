@@ -36,9 +36,7 @@ use crate::layout::Rect;
 ///
 /// let mut terminal = Terminal::with_options(
 ///     CrosstermBackend::new(std::io::stdout()),
-///     TerminalOptions {
-///         viewport: Viewport::Fixed(Rect::new(10, 5, 20, 4)),
-///     },
+///     TerminalOptions::default().viewport(Viewport::Fixed(Rect::new(10, 5, 20, 4))),
 /// )?;
 ///
 /// terminal.draw(|frame| {
@@ -59,6 +57,7 @@ use crate::layout::Rect;
 /// [`Terminal::resize`]: crate::terminal::Terminal::resize
 /// [`Terminal::autoresize`]: crate::terminal::Terminal::autoresize
 #[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
+#[non_exhaustive]
 pub enum Viewport {
     /// Draw into the entire terminal.
     ///

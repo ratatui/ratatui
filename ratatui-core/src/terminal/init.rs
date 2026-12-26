@@ -56,9 +56,7 @@ impl<B: Backend> Terminal<B> {
     pub fn new(backend: B) -> Result<Self, B::Error> {
         Self::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Fullscreen,
-            },
+            TerminalOptions::default().viewport(Viewport::Fullscreen),
         )
     }
 
@@ -99,7 +97,7 @@ impl<B: Backend> Terminal<B> {
     ///
     /// let backend = CrosstermBackend::new(stdout());
     /// let viewport = Viewport::Fixed(Rect::new(0, 0, 10, 10));
-    /// let _terminal = Terminal::with_options(backend, TerminalOptions { viewport })?;
+    /// let _terminal = Terminal::with_options(backend, TerminalOptions::default().viewport(viewport))?;
     /// # }
     /// # #[cfg(not(feature = "crossterm"))]
     /// # {
@@ -110,7 +108,7 @@ impl<B: Backend> Terminal<B> {
     /// # };
     /// # let backend = TestBackend::new(10, 10);
     /// # let viewport = Viewport::Fixed(Rect::new(0, 0, 10, 10));
-    /// # let _terminal = Terminal::with_options(backend, TerminalOptions { viewport })?;
+    /// # let _terminal = Terminal::with_options(backend, TerminalOptions::default().viewport(viewport))?;
     /// # }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -135,9 +133,7 @@ impl<B: Backend> Terminal<B> {
     /// use ratatui_core::layout::Position;
     /// use ratatui_core::terminal::{Terminal, TerminalOptions, Viewport};
     ///
-    /// let options = TerminalOptions {
-    ///     viewport: Viewport::Inline(4),
-    /// };
+    /// let options = TerminalOptions::default().viewport(Viewport::Inline(4));
     /// let terminal =
     ///     Terminal::with_cursor_position(TestBackend::new(80, 24), options, Position { x: 0, y: 3 })?;
     /// # Ok::<(), core::convert::Infallible>(())
@@ -212,9 +208,7 @@ mod tests {
         let viewport = Viewport::Fixed(Rect::new(2, 3, 5, 4));
         let terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: viewport.clone(),
-            },
+            TerminalOptions::default().viewport(viewport.clone()),
         )
         .unwrap();
 
@@ -235,9 +229,7 @@ mod tests {
 
         let terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -250,9 +242,7 @@ mod tests {
         let backend = TestBackend::new(10, 10);
         let terminal = Terminal::with_cursor_position(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
             Position { x: 0, y: 3 },
         )
         .unwrap();
@@ -273,9 +263,7 @@ mod tests {
 
         let terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(4)),
         )
         .unwrap();
 
@@ -292,9 +280,7 @@ mod tests {
 
         let terminal = Terminal::with_options(
             backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(10),
-            },
+            TerminalOptions::default().viewport(Viewport::Inline(10)),
         )
         .unwrap();
 

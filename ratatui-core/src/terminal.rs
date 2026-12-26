@@ -216,7 +216,7 @@ use crate::layout::{Position, Rect};
 /// let viewport = Viewport::Fixed(Rect::new(0, 0, 30, 10));
 /// let fixed = Terminal::with_options(
 ///     CrosstermBackend::new(std::io::stdout()),
-///     TerminalOptions { viewport },
+///     TerminalOptions::default().viewport(viewport),
 /// )?;
 ///
 /// fixed.draw(|frame| {
@@ -264,9 +264,7 @@ use crate::layout::{Position, Rect};
 ///
 /// println!("Some output above the UI");
 ///
-/// let options = TerminalOptions {
-///     viewport: Viewport::Inline(10),
-/// };
+/// let options = TerminalOptions::default().viewport(Viewport::Inline(10));
 /// let mut terminal = ratatui::try_init_with_options(options)?;
 ///
 /// terminal.insert_before(1, |buf| {
@@ -468,13 +466,32 @@ where
 ///
 /// Most applications can use [`Terminal::new`]. Use `TerminalOptions` when you need to configure a
 /// non-default [`Viewport`] at initialization time (see [`Terminal`] for an overview).
+///
+/// This struct is non-exhaustive so that new options can be added without breaking changes. Start
+/// from [`TerminalOptions::default`] and set options with the builder methods:
+///
+/// ```rust
+/// use ratatui_core::terminal::{TerminalOptions, Viewport};
+///
+/// let options = TerminalOptions::default().viewport(Viewport::Inline(8));
+/// ```
 #[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
+#[non_exhaustive]
 pub struct TerminalOptions {
     /// Viewport used to draw to the terminal.
     ///
     /// See [`Terminal`] for a higher-level overview, and [`Viewport`] for the per-variant
     /// definition.
     pub viewport: Viewport,
+}
+
+impl TerminalOptions {
+    /// Sets the viewport used to draw to the terminal.
+    #[must_use = "method moves the value of self and returns the modified value"]
+    pub const fn viewport(mut self, viewport: Viewport) -> Self {
+        self.viewport = viewport;
+        self
+    }
 }
 
 impl<B> Drop for Terminal<B>
