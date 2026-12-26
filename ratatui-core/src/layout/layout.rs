@@ -1,6 +1,5 @@
 use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::array::TryFromSliceError;
 use core::iter;
 #[cfg(feature = "layout-cache")]
 use core::num::NonZeroUsize;
@@ -16,7 +15,7 @@ use self::strengths::{
     ALL_SEGMENT_GROW, FILL_GROW, GROW, LENGTH_SIZE_EQ, MAX_SIZE_EQ, MAX_SIZE_LE, MIN_SIZE_EQ,
     MIN_SIZE_GE, PERCENTAGE_SIZE_EQ, RATIO_SIZE_EQ, SPACE_GROW, SPACER_SIZE_EQ,
 };
-use crate::layout::{Constraint, Direction, Flex, Margin, Rect};
+use crate::layout::{Constraint, Direction, Flex, LayoutError, Margin, Rect};
 
 type Rects = Rc<[Rect]>;
 type Segments = Rects;
@@ -597,7 +596,8 @@ impl Layout {
     ///
     /// # Panics
     ///
-    /// Panics if the number of constraints is not equal to the length of the returned array.
+    /// Panics if the number of constraints is not equal to the length of the returned array, or if
+    /// the solver fails.
     ///
     /// # Examples
     ///
@@ -631,8 +631,8 @@ impl Layout {
     ///
     /// # Errors
     ///
-    /// Returns an error if the number of constraints is not equal to the length of the returned
-    /// array.
+    /// Returns [`LayoutError::WrongNumberOfRects`] if the number of constraints is not equal to the
+    /// length of the returned array, and [`LayoutError::Solver`] if the solver fails.
     ///
     /// # Examples
     ///
@@ -645,10 +645,17 @@ impl Layout {
     ///
     /// // or explicitly specify the number of constraints:
     /// let areas = layout.try_areas::<2>(area)?;
-    /// # Ok::<(), core::array::TryFromSliceError>(())
+    /// # Ok::<(), ratatui_core::layout::LayoutError>(())
     /// ```
-    pub fn try_areas<const N: usize>(&self, area: Rect) -> Result<[Rect; N], TryFromSliceError> {
-        self.split(area).as_ref().try_into()
+    pub fn try_areas<const N: usize>(&self, area: Rect) -> Result<[Rect; N], LayoutError> {
+        let areas = self.try_split(area)?;
+        areas
+            .as_ref()
+            .try_into()
+            .map_err(|_error| LayoutError::WrongNumberOfRects {
+                expected: N,
+                found: areas.len(),
+            })
     }
 
     /// Split the rect into a number of sub-rects according to the given [`Layout`] and return just
@@ -664,7 +671,8 @@ impl Layout {
     ///
     /// # Panics
     ///
-    /// Panics if the number of constraints + 1 is not equal to the length of the returned array.
+    /// Panics if the number of constraints + 1 is not equal to the length of the returned array, or
+    /// if the solver fails.
     ///
     /// # Examples
     ///
@@ -706,6 +714,10 @@ impl Layout {
     /// allows you to destructure the result directly into variables, which is useful when you know
     /// at compile time the number of areas that will be created.
     ///
+    /// # Panics
+    ///
+    /// Panics if the solver fails. Use [`Layout::try_split`] to handle the error instead.
+    ///
     /// # Examples
     ///
     /// ```
@@ -726,6 +738,28 @@ impl Layout {
         self.split_with_spacers(area).0
     }
 
+    /// Tries to split the area into smaller ones, like [`Layout::split`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LayoutError::Solver`] if the solver fails. This isn't caused by constraints that
+    /// don't fit the area, which still give a layout. It means there is a bug in the solver.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ratatui_core::layout::{Constraint, Layout, Rect};
+    ///
+    /// let layout = Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]);
+    /// let areas = layout.try_split(Rect::new(2, 2, 10, 10))?;
+    /// assert_eq!(areas[..], [Rect::new(2, 2, 10, 5), Rect::new(2, 7, 10, 5)]);
+    /// # Ok::<(), ratatui_core::layout::LayoutError>(())
+    /// ```
+    pub fn try_split(&self, area: Rect) -> Result<Rects, LayoutError> {
+        let (segments, _) = self.try_split_with_spacers(area)?;
+        Ok(segments)
+    }
+
     /// Wrapper function around the [`kasuari`] solver that splits the given area into smaller ones
     /// based on the preferred widths or heights and the direction, with the ability to include
     /// spacers between the areas.
@@ -738,6 +772,11 @@ impl Layout {
     /// are faster. The cache is a `LruCache`, and grows until [`Self::DEFAULT_CACHE_SIZE`] is
     /// reached by default. If the cache is initialized with [`Layout::init_cache()`], it grows
     /// until the initialized cache size.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the solver fails. Use [`Layout::try_split_with_spacers`] to handle the error
+    /// instead.
     ///
     /// # Examples
     ///
@@ -774,6 +813,17 @@ impl Layout {
     /// );
     /// ```
     pub fn split_with_spacers(&self, area: Rect) -> (Segments, Spacers) {
+        self.try_split_with_spacers(area)
+            .unwrap_or_else(|error| panic!("{error}\narea: {area:?}\nlayout: {self:?}"))
+    }
+
+    /// Tries to split the area into smaller ones and the spacers between them, like
+    /// [`Layout::split_with_spacers`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LayoutError::Solver`] if the solver fails. See [`Layout::try_split`].
+    pub fn try_split_with_spacers(&self, area: Rect) -> Result<(Segments, Spacers), LayoutError> {
         #[cfg(feature = "layout-cache")]
         {
             self.cached_split(area)
@@ -781,22 +831,22 @@ impl Layout {
 
         #[cfg(not(feature = "layout-cache"))]
         {
-            self.split_layout(area)
+            self.solve(area)
         }
     }
 
     // std builds: use a thread-local cache with cheap Rc cloning and no locking.
     #[cfg(all(feature = "layout-cache", feature = "std"))]
-    fn cached_split(&self, area: Rect) -> (Segments, Spacers) {
+    fn cached_split(&self, area: Rect) -> Result<(Segments, Spacers), LayoutError> {
         LAYOUT_CACHE.with_borrow_mut(|cache| {
             let key = (area, self.clone());
-            cache.get_or_insert(key, || self.split_layout(area)).clone()
+            cache.try_get_or_insert(key, || self.solve(area)).cloned()
         })
     }
 
     // no_std builds: use a critical-section cache and compute layouts outside locks.
     #[cfg(all(feature = "layout-cache", not(feature = "std")))]
-    fn cached_split(&self, area: Rect) -> (Segments, Spacers) {
+    fn cached_split(&self, area: Rect) -> Result<(Segments, Spacers), LayoutError> {
         // Check cache inside critical section, but compute outside to avoid
         // blocking interrupts during the (expensive) constraint solver.
         let cached = critical_section::with(|cs| {
@@ -811,9 +861,9 @@ impl Layout {
         });
 
         match cached {
-            Some(result) => result,
+            Some(result) => Ok(result),
             None => {
-                let result = self.split_layout(area);
+                let result = self.solve(area)?;
 
                 critical_section::with(|cs| {
                     let mut cache = LAYOUT_CACHE.borrow(cs).borrow_mut();
@@ -823,16 +873,12 @@ impl Layout {
                     }
                 });
 
-                result
+                Ok(result)
             }
         }
     }
 
-    fn split_layout(&self, area: Rect) -> (Segments, Spacers) {
-        self.try_split(area).expect("failed to split")
-    }
-
-    fn try_split(&self, area: Rect) -> Result<(Segments, Spacers), AddConstraintError> {
+    fn solve(&self, area: Rect) -> Result<(Segments, Spacers), LayoutError> {
         // To take advantage of all of [`kasuari`] features, we would want to store the `Solver` in
         // one of the fields of the Layout struct. And we would want to set it up such that we could
         // add or remove constraints as and when needed.
@@ -849,8 +895,8 @@ impl Layout {
         // To minimize the time it takes to solve the same problem over and over again, we
         // cache the `Layout` struct along with the results.
         //
-        // `try_split` is the inner method in `split` that is called only when the LRU cache doesn't
-        // match the key. So inside `try_split`, we create a new instance of the solver.
+        // `solve` is the inner method in `split` that is called only when the LRU cache doesn't
+        // match the key. So inside `solve`, we create a new instance of the solver.
         //
         // This is equivalent to storing the solver in `Layout` and calling `solver.reset()` here.
         let mut solver = Solver::new();
@@ -1659,6 +1705,21 @@ mod tests {
     fn flex() {
         assert_eq!(Layout::default().flex, Flex::Start);
         assert_eq!(Layout::default().flex(Flex::Center).flex, Flex::Center);
+    }
+
+    #[test]
+    fn try_areas() {
+        let layout = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]);
+        let area = Rect::new(0, 0, 10, 10);
+        let expected = [Rect::new(0, 0, 10, 1), Rect::new(0, 1, 10, 9)];
+        assert_eq!(layout.try_areas(area), Ok(expected));
+        assert_eq!(
+            layout.try_areas::<3>(area),
+            Err(LayoutError::WrongNumberOfRects {
+                expected: 3,
+                found: 2
+            })
+        );
     }
 
     #[test]

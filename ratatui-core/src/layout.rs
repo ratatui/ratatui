@@ -318,6 +318,7 @@
 mod alignment;
 mod constraint;
 mod direction;
+mod error;
 mod flex;
 mod layout;
 mod margin;
@@ -329,6 +330,7 @@ mod size;
 pub use alignment::{Alignment, HorizontalAlignment, VerticalAlignment};
 pub use constraint::Constraint;
 pub use direction::Direction;
+pub use error::{LayoutError, SolverError};
 pub use flex::Flex;
 pub use layout::{Layout, Spacing};
 pub use margin::Margin;
