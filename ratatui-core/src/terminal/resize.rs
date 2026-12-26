@@ -170,7 +170,14 @@ mod tests {
 
     fn clears_on_horizontal_shrink(viewport: Viewport) -> Vec<ClearType> {
         let backend = ClearBackend::default();
-        let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport }).unwrap();
+        let mut terminal = Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         terminal.backend_mut().0.clear();
         terminal.resize(Rect::new(0, 0, 40, 24)).unwrap();
         terminal.backend().0.clone()
@@ -265,6 +272,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Fixed(Rect::new(1, 0, 2, 2)),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -283,6 +291,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Fixed(Rect::new(1, 1, 2, 1)),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -311,6 +320,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -363,6 +373,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(10),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -383,6 +394,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(4),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -422,6 +434,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(1),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -477,6 +490,7 @@ mod tests {
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(2),
+                ..Default::default()
             },
         )
         .unwrap();

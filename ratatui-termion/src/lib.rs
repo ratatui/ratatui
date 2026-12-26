@@ -287,6 +287,18 @@ where
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
+
+    fn supports_synchronized_update(&self) -> bool {
+        true
+    }
+
+    fn begin_synchronized_update(&mut self) -> io::Result<()> {
+        write!(self.writer, "\x1b[?2026h")
+    }
+
+    fn end_synchronized_update(&mut self) -> io::Result<()> {
+        write!(self.writer, "\x1b[?2026l")
+    }
 }
 
 impl<W> ScrollByRegion for TermionBackend<W>
@@ -653,6 +665,17 @@ mod tests {
         backend.restore_cursor_position().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b[s\x1b[u");
+    }
+
+    #[test]
+    fn synchronized_update_writes_escape_sequences() {
+        let mut backend = TermionBackend::new(Vec::new());
+
+        assert!(backend.supports_synchronized_update());
+        backend.begin_synchronized_update().unwrap();
+        backend.end_synchronized_update().unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[?2026h\x1b[?2026l");
     }
 
     #[test]

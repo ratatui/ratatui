@@ -38,6 +38,7 @@ fn main() -> Result<()> {
     // Start with an inline viewport of height 6
     let mut terminal = ratatui::init_with_options(TerminalOptions {
         viewport: Viewport::Inline(INITIAL_HEIGHT),
+        ..Default::default()
     });
 
     let mut app = App::new();

@@ -134,6 +134,7 @@
 //!
 //! let options = TerminalOptions {
 //!     viewport: Viewport::Inline(10),
+//!     ..Default::default()
 //! };
 //!
 //! let mut terminal = ratatui::init_with_options(options);
@@ -161,6 +162,7 @@
 //! // Using try_init_with_options() - returns Result for custom error handling
 //! let options = TerminalOptions {
 //!     viewport: Viewport::Inline(10),
+//!     ..Default::default()
 //! };
 //! let mut terminal = ratatui::try_init_with_options(options)?;
 //! terminal.draw(|frame| {
@@ -359,6 +361,7 @@ where
 /// fn main() -> std::io::Result<()> {
 ///     let options = TerminalOptions {
 ///         viewport: Viewport::Inline(8),
+///         ..Default::default()
 ///     };
 ///     ratatui::run_with_options(options, |terminal| {
 ///         loop {
@@ -511,6 +514,7 @@ pub fn try_init() -> io::Result<DefaultTerminal> {
 ///
 /// let options = TerminalOptions {
 ///     viewport: Viewport::Inline(5),
+///     ..Default::default()
 /// };
 /// let terminal = ratatui::init_with_options(options);
 /// ```
@@ -553,6 +557,7 @@ pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
 ///
 /// let options = TerminalOptions {
 ///     viewport: Viewport::Inline(5),
+///     ..Default::default()
 /// };
 /// let terminal = ratatui::try_init_with_options(options)?;
 /// # Ok::<(), std::io::Error>(())

@@ -9,7 +9,7 @@ use ratatui_core::layout::{Position, Size};
 use crate::cell_writer::CellWriter;
 use crate::crossterm::cursor::{Hide, MoveTo, RestorePosition, SavePosition, Show};
 use crate::crossterm::style::Print;
-use crate::crossterm::terminal::{self, Clear};
+use crate::crossterm::terminal::{self, BeginSynchronizedUpdate, Clear, EndSynchronizedUpdate};
 use crate::crossterm::{Command, ExecutableCommand, QueueableCommand};
 use crate::scroll_region::ScrollInRegion;
 use crate::{FromCrossterm, IntoCrossterm};
@@ -213,6 +213,20 @@ where
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
+
+    fn supports_synchronized_update(&self) -> bool {
+        true
+    }
+
+    fn begin_synchronized_update(&mut self) -> io::Result<()> {
+        self.writer.queue(BeginSynchronizedUpdate)?;
+        Ok(())
+    }
+
+    fn end_synchronized_update(&mut self) -> io::Result<()> {
+        self.writer.queue(EndSynchronizedUpdate)?;
+        Ok(())
+    }
 }
 
 impl<W> ScrollByRegion for CrosstermBackend<W>
@@ -242,6 +256,17 @@ mod tests {
         backend.restore_cursor_position().unwrap();
 
         assert_eq!(backend.writer(), b"\x1b7\x1b8");
+    }
+
+    #[test]
+    fn synchronized_update_writes_escape_sequences() {
+        let mut backend = CrosstermBackend::new(Vec::new());
+
+        assert!(backend.supports_synchronized_update());
+        backend.begin_synchronized_update().unwrap();
+        backend.end_synchronized_update().unwrap();
+
+        assert_eq!(backend.writer(), b"\x1b[?2026h\x1b[?2026l");
     }
 
     #[test]

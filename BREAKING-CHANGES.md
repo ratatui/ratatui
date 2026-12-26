@@ -24,6 +24,8 @@ This is a quick summary of the sections below:
     that implements the new `ScrollByRegion` trait
   - `HighlightSpacing` is split into `ListHighlightSpacing` and `TableHighlightSpacing`
   - `Paragraph::scroll` now accepts `(usize, usize)` instead of `(u16, u16)`
+  - `TerminalOptions` has a new `synchronized_output` field, and frames use synchronized output by
+    default
 - [v0.30.1](#v0301)
   - Adding `AsRef` impls for widgets may affect type inference in rare cases
   - MSRV is now 1.88.0
@@ -384,6 +386,27 @@ If you convert a `usize` to `u16`, pass the `usize` directly. Otherwise, store t
 For signed offsets, use `usize::try_from(offset).unwrap_or(0)`. Casting a negative value with
 `as usize` gives a very large offset. Integer variables without an explicit type are now inferred as
 `usize`, so a type error may appear away from the `scroll` call.
+
+### `TerminalOptions` has a new `synchronized_output` field ([#3005])
+
+[#3005]: https://github.com/ratatui/ratatui/pull/3005
+
+`Terminal` now wraps each frame in synchronized output (DEC private mode 2026) when the backend
+supports it, so the terminal shows the whole frame at once. The Crossterm, Termion and Termina
+backends support it. `TerminalOptions` gains a `synchronized_output` field to turn this off, so
+struct literals that list every field no longer compile. Add `..Default::default()`:
+
+```diff
+- let options = TerminalOptions { viewport };
++ let options = TerminalOptions { viewport, ..Default::default() };
+```
+
+Set `synchronized_output: false` for terminals that mishandle the mode. Ratatui then hides a
+visible cursor while it writes changed cells instead.
+
+Custom backends can opt in by implementing `Backend::supports_synchronized_update`,
+`begin_synchronized_update` and `end_synchronized_update`. All three have default
+implementations, so existing backends keep compiling.
 
 ## [v0.30.1](https://github.com/ratatui/ratatui/releases/tag/ratatui-v0.30.1)
 
