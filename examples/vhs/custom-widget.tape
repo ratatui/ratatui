@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/custom-widget.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/custom-widget.tape`
 Output "target/custom-widget.gif"
 Set Theme "Aardvark Blue"
-Set Width 760
-Set Height 260
+Set Columns 43
+Set Rows 5
 Hide
 Type "cargo run -p custom-widget"
 Enter
-Sleep 2s
+Wait+Screen "Custom Widget Example"
+Sleep 500ms
 Show
 Sleep 1s
 Set TypingSpeed 0.7s

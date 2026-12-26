@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/popup.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/popup.tape`
 Output "target/popup.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 600
+Set Columns 75
+Set Rows 18
 Hide
 Type "cargo run -p popup"
 Enter
-Sleep 1s
+Wait+Screen "to toggle popup"
+Sleep 500ms
 Show
 Sleep 2s
 Type p

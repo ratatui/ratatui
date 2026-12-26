@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/inline.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/inline.tape`
 Output "target/inline-resizable.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 600
+Set Columns 75
+Set Rows 18
 Type "cargo run -p inline-resizable"
 Enter
 Set TypingSpeed 250ms
-Sleep 2s Type "iiiii"
+Wait+Screen "Resizable Viewport"
+Sleep 1s Type "iiiii"
 Sleep 1s Type "+++++"
 Sleep 1s Type "iiiii"
 Sleep 1s Type "+++++"

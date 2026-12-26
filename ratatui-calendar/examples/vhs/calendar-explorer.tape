@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./ratatui-calendar/examples/vhs/calendar-explorer.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./ratatui-calendar/examples/vhs/calendar-explorer.tape`
 Output "target/calendar-explorer.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 800
+Set Columns 100
+Set Rows 26
 Hide
 Type "cargo run -p ratatui-calendar --example calendar-explorer"
 Enter
-Sleep 3s
+Wait+Screen "Calendar Example"
+Sleep 500ms
 Show
 Set TypingSpeed 1s
 Type "s"

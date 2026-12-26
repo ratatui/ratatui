@@ -63,7 +63,7 @@ This is the original demo example from the main README. It is available for each
 
 This is the demo example from the main README and crate page. [Source](./apps/demo2/).
 
-![Demo2][demo2.gif]
+![Demo2][demo2.webp]
 
 ## Async GitHub
 
@@ -101,7 +101,7 @@ Shows how to handle the supported colors. [Source](./apps/color-explorer/).
 
 Shows the full range of RGB colors in an animation. [Source](./apps/colors-rgb/).
 
-![Colors-RGB demo][colors-rgb.gif]
+![Colors-RGB demo][colors-rgb.webp]
 
 ## Constraint Explorer
 
@@ -246,7 +246,7 @@ Shows how to render the `Widget` trait in different ways.
 <details>
   <summary>How to update these examples?</summary>
 
-These gifs were created using [VHS](https://github.com/charmbracelet/vhs). Each example has a
+These images were created using [Betamax](https://github.com/joshka/betamax). Each example has a
 corresponding `.tape` file that holds instructions for how to generate the images. Note that the
 images themselves are stored in a separate `images` git branch to avoid bloating the `main`
 branch.
@@ -269,12 +269,12 @@ vhs/generate.bash
 [canvas.gif]: https://github.com/ratatui/ratatui/blob/images/examples/canvas.gif?raw=true
 [chart.gif]: https://github.com/ratatui/ratatui/blob/images/examples/chart.gif?raw=true
 [color-explorer.gif]: https://github.com/ratatui/ratatui/blob/images/examples/color-explorer.gif?raw=true
-[colors-rgb.gif]: https://github.com/ratatui/ratatui/blob/images/examples/colors-rgb.gif?raw=true
+[colors-rgb.webp]: https://github.com/ratatui/ratatui/blob/images/examples/colors-rgb.webp?raw=true
 [constraint-explorer.gif]: https://github.com/ratatui/ratatui/blob/images/examples/constraint-explorer.gif?raw=true
 [constraints.gif]: https://github.com/ratatui/ratatui/blob/images/examples/constraints.gif?raw=true
 [custom-widget.gif]: https://github.com/ratatui/ratatui/blob/images/examples/custom-widget.gif?raw=true
 [demo.gif]: https://github.com/ratatui/ratatui/blob/images/examples/demo.gif?raw=true
-[demo2.gif]: https://github.com/ratatui/ratatui/blob/images/examples/demo2.gif?raw=true
+[demo2.webp]: https://github.com/ratatui/ratatui/blob/images/examples/demo2.webp?raw=true
 [flex.gif]: https://github.com/ratatui/ratatui/blob/images/examples/flex.gif?raw=true
 [hello-world.gif]: https://github.com/ratatui/ratatui/blob/images/examples/hello-world.gif?raw=true
 [hyperlink.gif]: https://github.com/ratatui/ratatui/blob/images/examples/hyperlink.gif?raw=true

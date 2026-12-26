@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./ratatui-widgets/examples/vhs/collapsed-borders.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./ratatui-widgets/examples/vhs/collapsed-borders.tape`
 Output "target/collapsed-borders.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 800
+Set Columns 75
+Set Rows 26
 Hide
 Type "cargo run -p ratatui-widgets --example collapsed-borders"
 Enter
-Sleep 2s
+Wait+Screen "Collapsed Borders"
+Sleep 500ms
 Show
 Sleep 1s
 Left Sleep 1s

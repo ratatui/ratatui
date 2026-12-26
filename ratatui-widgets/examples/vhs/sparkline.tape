@@ -1,12 +1,13 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./ratatui-widgets/examples/vhs/sparkline.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./ratatui-widgets/examples/vhs/sparkline.tape`
 Output "target/sparkline.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 600
+Set Columns 75
+Set Rows 18
 Hide
 Type "cargo run -p ratatui-widgets --example sparkline"
 Enter
-Sleep 1s
+Wait+Screen "Sparkline Widget"
+Sleep 500ms
 Show
 Sleep 5s
