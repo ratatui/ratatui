@@ -191,7 +191,8 @@ impl Cell {
     ///  `style` accepts any type that is convertible to [`Style`] (e.g. [`Style`], [`Color`], or
     /// your own type that implements [`Into<Style>`]).
     pub fn set_style<S: Into<Style>>(&mut self, style: S) -> &mut Self {
-        let style = self.style().patch(style);
+        // Setting an underline removes the other underlines.
+        let style = style.into().normalize_underlines();
         if let Some(c) = style.fg {
             self.fg = c;
         }
@@ -202,7 +203,8 @@ impl Cell {
         if let Some(c) = style.underline_color {
             self.underline_color = c;
         }
-        self.modifier = style.add_modifier.difference(style.sub_modifier);
+        self.modifier.insert(style.add_modifier);
+        self.modifier.remove(style.sub_modifier);
         self
     }
 
@@ -565,5 +567,37 @@ mod tests {
         assert_ne!(Cell::new("a"), Cell::new("b"));
         assert_ne!(Cell::new("a"), Cell::new("ab"));
         assert_eq!(Cell::EMPTY, Cell::new(" "));
+    }
+
+    /// `set_style` skips building the patched style, so check it against that definition.
+    #[test]
+    fn set_style_patches_the_style_of_the_cell() {
+        let masks = [
+            Modifier::empty(),
+            Modifier::BOLD,
+            Modifier::UNDERLINED,
+            Modifier::UNDER_CURLED | Modifier::ITALIC,
+            Modifier::UNDERLINED | Modifier::UNDER_DASHED,
+            Modifier::all(),
+        ];
+        // A cell has at most one underline.
+        for modifier in &masks[..4] {
+            for add_modifier in masks {
+                for sub_modifier in masks {
+                    let style = Style {
+                        add_modifier,
+                        sub_modifier,
+                        ..Style::new().red()
+                    };
+                    let mut cell = Cell::new("a");
+                    cell.modifier = *modifier;
+                    let patched = cell.style().patch(style);
+                    cell.set_style(style);
+                    let expected = patched.add_modifier - patched.sub_modifier;
+                    assert_eq!(cell.modifier, expected, "{modifier:?} and {style:?}");
+                    assert_eq!(cell.fg, Color::Red);
+                }
+            }
+        }
     }
 }

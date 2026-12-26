@@ -671,9 +671,14 @@ impl Buffer {
     pub fn set_style<S: Into<Style>>(&mut self, area: Rect, style: S) {
         let style = style.into();
         let area = self.area.intersection(area);
+        // Most widgets are unstyled.
+        if area.is_empty() || style == Style::new() {
+            return;
+        }
         for y in area.top()..area.bottom() {
-            for x in area.left()..area.right() {
-                self[(x, y)].set_style(style);
+            let start = self.index_of(area.x, y);
+            for cell in &mut self.content[start..start + usize::from(area.width)] {
+                cell.set_style(style);
             }
         }
     }
@@ -1532,6 +1537,13 @@ mod tests {
         assert_eq!(buffer.area.y, 0);
         assert_eq!(buffer.area.width, 10);
         assert_eq!(buffer.area.height, 4);
+    }
+
+    #[test]
+    fn set_style_ignores_an_area_without_columns() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 2));
+        buffer.set_style(Rect::new(2, 0, 0, 2), Style::new().red());
+        assert_eq!(buffer, Buffer::empty(Rect::new(0, 0, 2, 2)));
     }
 
     #[test]
