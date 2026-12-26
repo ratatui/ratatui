@@ -1,5 +1,8 @@
 //! The [`Paragraph`] widget and related types allows displaying a block of text with optional
 //! wrapping, alignment, and block styling.
+use alloc::vec::Vec;
+use core::ops::{ControlFlow, Range};
+
 use ratatui_core::buffer::{Buffer, CellWidth};
 use ratatui_core::layout::{Alignment, Position, Rect};
 use ratatui_core::style::{Style, Styled};
@@ -7,7 +10,7 @@ use ratatui_core::text::{Line, StyledGrapheme, Text};
 use ratatui_core::widgets::Widget;
 
 use crate::block::{Block, BlockExt};
-use crate::reflow::{LineComposer, LineTruncator, WordWrapper, WrappedLine};
+use crate::reflow::{WordWrapperBuf, WrappedLine, trim_offset, truncate_line, wrap_ascii_line};
 
 /// A widget to display some text.
 ///
@@ -419,18 +422,30 @@ impl<'a> Paragraph<'a> {
         }
 
         let count = if let Some(Wrap { trim }) = self.wrap {
-            let styled = self.text.iter().map(|line| {
-                let graphemes = line
-                    .spans
-                    .iter()
-                    .flat_map(|span| span.styled_graphemes(self.style));
-                let alignment = line.alignment.unwrap_or(self.alignment);
-                (graphemes, alignment)
-            });
-            let mut line_composer = WordWrapper::new(styled, text_width, trim);
             let mut count = 0;
-            while line_composer.next_line().is_some() {
-                count += 1;
+            let mut unicode_wrapper: Option<WordWrapperBuf<'_>> = None;
+            for line in &self.text {
+                if let Some(total_len) = printable_ascii_len(line) {
+                    if total_len <= usize::from(text_width) {
+                        count += 1;
+                    } else {
+                        let _ = wrap_ascii_line(line, text_width, trim, |_| {
+                            count += 1;
+                            ControlFlow::Continue(())
+                        });
+                    }
+                } else {
+                    let wrapper = unicode_wrapper
+                        .get_or_insert_with(|| WordWrapperBuf::new(text_width, trim));
+                    let alignment = line.alignment.unwrap_or(self.alignment);
+                    wrapper.process_input(
+                        line.spans
+                            .iter()
+                            .flat_map(|span| span.styled_graphemes(self.style)),
+                        alignment,
+                    );
+                    count += wrapper.drain_queued_count();
+                }
             }
             count
         } else {
@@ -500,66 +515,233 @@ impl Paragraph<'_> {
         }
 
         buf.set_style(text_area, self.style);
-        let styled = self.text.iter().map(|line| {
-            let graphemes = line.styled_graphemes(self.text.style);
-            let alignment = line.alignment.unwrap_or(self.alignment);
-            (graphemes, alignment)
-        });
 
         if let Some(Wrap { trim }) = self.wrap {
-            let mut line_composer = WordWrapper::new(styled, text_area.width, trim);
-            // compute the lines iteratively until we reach the desired scroll offset.
-            for _ in 0..self.vertical_scroll {
-                if line_composer.next_line().is_none() {
-                    return;
+            let mut skip = self.vertical_scroll;
+            let mut y = 0;
+            let mut unicode_wrapper: Option<WordWrapperBuf<'_>> = None;
+            for line in &self.text {
+                if let Some(total_len) = printable_ascii_len(line) {
+                    if total_len <= usize::from(text_area.width) {
+                        if skip > 0 {
+                            skip -= 1;
+                            continue;
+                        }
+                        let range = ascii_trimmed_range(line, total_len, trim);
+                        let row = Rect::new(text_area.x, text_area.y + y, text_area.width, 1);
+                        self.render_ascii_line_range(line, range, row, buf);
+                        y += 1;
+                        if y >= text_area.height {
+                            return;
+                        }
+                        continue;
+                    }
+                    let flow = wrap_ascii_line(line, text_area.width, trim, |range| {
+                        if skip > 0 {
+                            skip -= 1;
+                            return ControlFlow::Continue(());
+                        }
+                        let row = Rect::new(text_area.x, text_area.y + y, text_area.width, 1);
+                        self.render_ascii_line_range(line, range, row, buf);
+                        y += 1;
+                        if y >= text_area.height {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    });
+                    if flow.is_break() {
+                        return;
+                    }
+                } else {
+                    let wrapper = unicode_wrapper
+                        .get_or_insert_with(|| WordWrapperBuf::new(text_area.width, trim));
+                    let alignment = line.alignment.unwrap_or(self.alignment);
+                    wrapper.process_input(line.styled_graphemes(self.text.style), alignment);
+                    if skip > 0 {
+                        skip -= wrapper.skip_queued(skip);
+                    }
+                    while y < text_area.height {
+                        let Some(composed) = wrapper.pop_line() else {
+                            break;
+                        };
+                        render_line(&composed, text_area, buf, y);
+                        y += 1;
+                    }
+                    if y >= text_area.height {
+                        return;
+                    }
                 }
             }
-            render_lines(line_composer, text_area, buf);
         } else {
             // avoid unnecessary work by skipping directly to the relevant line before rendering
-            let visible = self.text.iter().skip(self.vertical_scroll);
-            let visible = visible.take(text_area.height.into());
-            if self.horizontal_scroll == 0 && visible.clone().all(is_printable_ascii) {
-                for (line, row) in visible.zip(text_area.rows()) {
-                    self.render_ascii_line(line, row, buf);
+            let visible = self
+                .text
+                .iter()
+                .skip(self.vertical_scroll)
+                .take(text_area.height.into());
+            let mut unicode_buf = Vec::new();
+            for (line, row) in visible.zip(text_area.rows()) {
+                let alignment = line.alignment.unwrap_or(self.alignment);
+                if alignment == Alignment::Left {
+                    self.render_left_truncated_line(line, row, buf);
+                } else if let Some(total_len) = printable_ascii_len(line) {
+                    let end = total_len.min(usize::from(row.width));
+                    self.render_ascii_line_range(line, 0..end, row, buf);
+                } else {
+                    let width = truncate_line(
+                        line.styled_graphemes(self.text.style),
+                        alignment,
+                        text_area.width,
+                        self.horizontal_scroll,
+                        &mut unicode_buf,
+                    );
+                    let composed = WrappedLine {
+                        graphemes: &unicode_buf,
+                        width,
+                        alignment,
+                    };
+                    render_line(&composed, text_area, buf, row.y - text_area.y);
                 }
-                return;
             }
-            let lines = styled.skip(self.vertical_scroll);
-            let mut line_composer = LineTruncator::new(lines, text_area.width);
-            line_composer.set_horizontal_offset(self.horizontal_scroll);
-            render_lines(line_composer, text_area, buf);
         }
     }
 
-    /// Renders an unwrapped line of printable ASCII, where each byte is one cell.
-    fn render_ascii_line(&self, line: &Line, row: Rect, buf: &mut Buffer) {
-        let width = line.width().min(row.width.into()) as u16;
+    /// Renders an unwrapped left-aligned line directly into `buf` without allocating or segmenting
+    /// printable-ASCII spans.
+    fn render_left_truncated_line(&self, line: &Line, row: Rect, buf: &mut Buffer) {
+        let mut x = row.x;
+        let mut remaining = row.width;
+        let mut skip = self.horizontal_scroll;
+        let line_style = self.text.style.patch(line.style);
+
+        for span in &line.spans {
+            if remaining == 0 {
+                break;
+            }
+            if is_printable_ascii_str(&span.content) {
+                let len = span.content.len();
+                if skip >= len {
+                    skip -= len;
+                    continue;
+                }
+                let start = skip;
+                skip = 0;
+                if let Some(slice) = span.content.get(start..) {
+                    let style = line_style.patch(span.style);
+                    let (next_x, _) =
+                        buf.set_stringn(x, row.y, slice, usize::from(remaining), style);
+                    remaining = row.right().saturating_sub(next_x);
+                    x = next_x;
+                }
+            } else {
+                for StyledGrapheme { symbol, style } in span.styled_graphemes(line_style) {
+                    let symbol_width = symbol.cell_width();
+                    if symbol_width == 0 || symbol_width > row.width {
+                        continue;
+                    }
+                    if symbol_width > remaining {
+                        return;
+                    }
+                    if skip > 0 {
+                        let w = usize::from(symbol_width);
+                        if w > skip {
+                            let trimmed = trim_offset(symbol, skip);
+                            skip = 0;
+                            let trimmed_width = trimmed.cell_width();
+                            if trimmed_width > 0 {
+                                buf[Position::new(x, row.y)]
+                                    .set_symbol(trimmed)
+                                    .set_style(style);
+                                x += trimmed_width;
+                                remaining -= trimmed_width;
+                            }
+                        } else {
+                            skip -= w;
+                        }
+                    } else {
+                        buf[Position::new(x, row.y)]
+                            .set_symbol(symbol)
+                            .set_style(style);
+                        x += symbol_width;
+                        remaining -= symbol_width;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Renders a contiguous byte slice `range` of a printable-ASCII line into `row`.
+    fn render_ascii_line_range(
+        &self,
+        line: &Line,
+        range: Range<usize>,
+        row: Rect,
+        buf: &mut Buffer,
+    ) {
+        let range_len = range.end.saturating_sub(range.start);
+        if range_len == 0 {
+            return;
+        }
+        let width = range_len.min(usize::from(row.width)) as u16;
         let alignment = line.alignment.unwrap_or(self.alignment);
         let mut x = row.x + get_line_offset(width, row.width, alignment);
         let line_style = self.text.style.patch(line.style);
+        let mut pos = 0;
         for span in &line.spans {
-            let max_width = usize::from(row.right() - x);
-            let style = line_style.patch(span.style);
-            (x, _) = buf.set_stringn(x, row.y, &span.content, max_width, style);
+            let span_len = span.content.len();
+            let span_end = pos + span_len;
+            if span_end > range.start && pos < range.end {
+                let slice_start = range.start.saturating_sub(pos);
+                let slice_end = (range.end - pos).min(span_len);
+                let max_width = usize::from(row.right().saturating_sub(x));
+                if max_width == 0 {
+                    break;
+                }
+                if let Some(slice) = span.content.get(slice_start..slice_end) {
+                    let style = line_style.patch(span.style);
+                    (x, _) = buf.set_stringn(x, row.y, slice, max_width, style);
+                }
+            }
+            pos = span_end;
+            if pos >= range.end {
+                break;
+            }
         }
     }
 }
 
-fn is_printable_ascii(line: &Line) -> bool {
-    let mut bytes = line.spans.iter().flat_map(|span| span.content.bytes());
-    bytes.all(|byte| (b' '..=b'~').contains(&byte))
+fn is_printable_ascii_str(text: &str) -> bool {
+    text.as_bytes().chunks(64).all(|chunk| {
+        chunk
+            .iter()
+            .fold(true, |all, &byte| all & (b' '..=b'~').contains(&byte))
+    })
 }
 
-fn render_lines<'a, C: LineComposer<'a>>(mut composer: C, area: Rect, buf: &mut Buffer) {
-    let mut y = 0;
-    while let Some(ref wrapped) = composer.next_line() {
-        render_line(wrapped, area, buf, y);
-        y += 1;
-        if y >= area.height {
-            break;
+fn printable_ascii_len(line: &Line) -> Option<usize> {
+    let mut len = 0;
+    for span in &line.spans {
+        if !is_printable_ascii_str(&span.content) {
+            return None;
         }
+        len += span.content.len();
     }
+    Some(len)
+}
+
+fn ascii_trimmed_range(line: &Line, total_len: usize, trim: bool) -> Range<usize> {
+    if !trim {
+        return 0..total_len;
+    }
+    let mut pos = 0;
+    for span in &line.spans {
+        if let Some(offset) = span.content.bytes().position(|b| b != b' ') {
+            return (pos + offset)..total_len;
+        }
+        pos += span.content.len();
+    }
+    0..0
 }
 
 fn render_line(wrapped: &WrappedLine<'_, '_>, area: Rect, buf: &mut Buffer, y: u16) {
@@ -1846,6 +2028,173 @@ mod tests {
             ]);
             expected.set_style(Rect::new(1, 1, 11, 1), Style::default().fg(Color::Green));
             assert_eq!(buf, expected);
+        }
+    }
+
+    fn render_paragraph_reference(paragraph: &Paragraph<'_>, area: Rect) -> Buffer {
+        use crate::reflow::{LineComposer, LineTruncator, WordWrapper};
+
+        let mut buf = Buffer::empty(area);
+        let area = area.intersection(buf.area);
+        buf.set_style(area, paragraph.style);
+        paragraph.block.as_ref().render(area, &mut buf);
+        let text_area = paragraph.block.inner_if_some(area);
+        if text_area.is_empty() {
+            return buf;
+        }
+        buf.set_style(text_area, paragraph.style);
+
+        let styled = paragraph.text.iter().map(|line| {
+            let graphemes = line.styled_graphemes(paragraph.text.style);
+            let alignment = line.alignment.unwrap_or(paragraph.alignment);
+            (graphemes, alignment)
+        });
+        if let Some(Wrap { trim }) = paragraph.wrap {
+            let mut composer = WordWrapper::new(styled, text_area.width, trim);
+            for _ in 0..paragraph.vertical_scroll {
+                if composer.next_line().is_none() {
+                    return buf;
+                }
+            }
+            let mut y = 0;
+            while let Some(ref composed) = composer.next_line() {
+                render_line(composed, text_area, &mut buf, y);
+                y += 1;
+                if y >= text_area.height {
+                    break;
+                }
+            }
+        } else {
+            let mut composer =
+                LineTruncator::new(styled.skip(paragraph.vertical_scroll), text_area.width);
+            composer.set_horizontal_offset(paragraph.horizontal_scroll);
+            let mut y = 0;
+            while let Some(ref composed) = composer.next_line() {
+                render_line(composed, text_area, &mut buf, y);
+                y += 1;
+                if y >= text_area.height {
+                    break;
+                }
+            }
+        }
+        buf
+    }
+
+    #[cfg(feature = "unstable-rendered-line-info")]
+    fn line_count_reference(paragraph: &Paragraph<'_>, width: u16) -> usize {
+        use crate::reflow::{LineComposer, WordWrapper};
+
+        if width == 0 {
+            return 0;
+        }
+        let ((left, right), (top, bottom)) = paragraph
+            .block
+            .as_ref()
+            .map(|block| (block.horizontal_space(), block.vertical_space()))
+            .unwrap_or_default();
+        let text_width = width.saturating_sub(left).saturating_sub(right);
+        if text_width == 0 {
+            return (top as usize).saturating_add(bottom as usize);
+        }
+        let count = if let Some(Wrap { trim }) = paragraph.wrap {
+            let styled = paragraph.text.iter().map(|line| {
+                let graphemes = line
+                    .spans
+                    .iter()
+                    .flat_map(|span| span.styled_graphemes(paragraph.style));
+                let alignment = line.alignment.unwrap_or(paragraph.alignment);
+                (graphemes, alignment)
+            });
+            let mut composer = WordWrapper::new(styled, text_width, trim);
+            let mut count = 0;
+            while composer.next_line().is_some() {
+                count += 1;
+            }
+            count
+        } else {
+            paragraph.text.height()
+        };
+        count
+            .saturating_add(top as usize)
+            .saturating_add(bottom as usize)
+    }
+
+    #[test]
+    fn paragraph_fast_paths_match_word_wrapper_and_truncator_oracle() {
+        let mixed_lines = vec![
+            Line::from(""),
+            Line::from("   "),
+            Line::from("     leading spaces and trailing   "),
+            Line::from(vec![
+                Span::styled("12:00:01", Style::new().fg(Color::DarkGray)),
+                Span::styled(" INFO ", Style::new().fg(Color::Green).bold()),
+                Span::styled(
+                    "GET /api/v1/users/4821/sessions 200 in 12ms",
+                    Style::new().fg(Color::White),
+                ),
+            ])
+            .style(Style::new().bg(Color::Black)),
+            Line::from(vec![
+                Span::styled("12:00:02", Style::new().fg(Color::DarkGray)),
+                Span::styled(" WARN ", Style::new().fg(Color::Yellow)),
+                Span::raw("✓ déploiement terminé 🚀 日本語テスト\u{00a0}NBSP foo\u{200b}bar"),
+            ])
+            .alignment(Alignment::Center),
+            Line::from("superlongwordwithoutanyspacesatall1234567890").alignment(Alignment::Right),
+            Line::from("a                                       ").alignment(Alignment::Left),
+            Line::from("tab\tcontrol\x00char and e\u{0301} combining"),
+            Line::from(vec![
+                Span::raw("short"),
+                Span::raw(""),
+                Span::styled(" span", Style::new().cyan()),
+            ]),
+        ];
+
+        let base_text = Text::from(mixed_lines).style(Style::new().fg(Color::Gray));
+        let wraps = [None, Some(Wrap { trim: false }), Some(Wrap { trim: true })];
+        let alignments = [Alignment::Left, Alignment::Center, Alignment::Right];
+
+        for wrap in wraps {
+            for alignment in alignments {
+                for bordered in [false, true] {
+                    for width in [1u16, 2, 5, 10, 18, 35] {
+                        for v_scroll in [0usize, 1, 4, 15, 100] {
+                            for h_scroll in [0usize, 1, 5, 19, 100] {
+                                let mut paragraph = Paragraph::new(base_text.clone())
+                                    .style(Style::new().bg(Color::Blue))
+                                    .alignment(alignment)
+                                    .scroll((v_scroll, h_scroll));
+                                if let Some(w) = wrap {
+                                    paragraph = paragraph.wrap(w);
+                                }
+                                if bordered {
+                                    paragraph = paragraph.block(Block::bordered());
+                                }
+
+                                let area = Rect::new(0, 0, width, 6);
+                                let mut actual = Buffer::empty(area);
+                                (&paragraph).render(area, &mut actual);
+                                let expected = render_paragraph_reference(&paragraph, area);
+                                assert_eq!(
+                                    actual, expected,
+                                    "render mismatch wrap={wrap:?} align={alignment:?} \
+                                     bordered={bordered} width={width} scroll=({v_scroll},{h_scroll})"
+                                );
+
+                                #[cfg(feature = "unstable-rendered-line-info")]
+                                {
+                                    let actual_count = paragraph.line_count(width);
+                                    let expected_count = line_count_reference(&paragraph, width);
+                                    assert_eq!(
+                                        actual_count, expected_count,
+                                        "line_count mismatch wrap={wrap:?} bordered={bordered} width={width}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

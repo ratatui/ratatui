@@ -28,8 +28,12 @@ impl<'a> StyledGrapheme<'a> {
         }
     }
 
+    #[inline]
     pub fn is_whitespace(&self) -> bool {
         let symbol = self.symbol;
+        if symbol.len() == 1 {
+            return matches!(symbol.as_bytes()[0], b' ' | b'\t'..=b'\r');
+        }
         symbol == ZWSP || symbol.chars().all(char::is_whitespace) && symbol != NBSP
     }
 }
@@ -80,5 +84,31 @@ mod tests {
         let style = Style::new().yellow().on_red();
         let sg = StyledGrapheme::new("a", style).green();
         assert_eq!(sg.style, Style::new().green().on_red());
+    }
+
+    #[test]
+    fn is_whitespace_matches_unicode_for_ascii_and_special_spaces() {
+        for byte in 0u8..=127 {
+            let mut buf = [0u8; 4];
+            let ch = char::from(byte);
+            let sym = ch.encode_utf8(&mut buf);
+            let grapheme = StyledGrapheme::new(sym, Style::default());
+
+            assert_eq!(
+                grapheme.is_whitespace(),
+                ch.is_whitespace(),
+                "ASCII byte {byte:#04x} whitespace classification mismatch"
+            );
+        }
+
+        assert!(StyledGrapheme::new("", Style::default()).is_whitespace());
+        assert!(StyledGrapheme::new(ZWSP, Style::default()).is_whitespace());
+        assert!(!StyledGrapheme::new(NBSP, Style::default()).is_whitespace());
+        assert!(StyledGrapheme::new("\u{2003}", Style::default()).is_whitespace());
+        assert!(StyledGrapheme::new("\u{3000}", Style::default()).is_whitespace());
+        assert!(StyledGrapheme::new("  ", Style::default()).is_whitespace());
+        assert!(!StyledGrapheme::new("a ", Style::default()).is_whitespace());
+        assert!(!StyledGrapheme::new("界", Style::default()).is_whitespace());
+        assert!(!StyledGrapheme::new("e\u{0301}", Style::default()).is_whitespace());
     }
 }
