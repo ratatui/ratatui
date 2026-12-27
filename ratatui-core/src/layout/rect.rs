@@ -229,17 +229,19 @@ impl Rect {
     /// If the margin is larger than the `Rect`, the returned `Rect` will have no area.
     #[must_use = "method returns the modified value"]
     pub const fn inner(self, margin: Margin) -> Self {
-        let doubled_margin_horizontal = margin.horizontal.saturating_mul(2);
-        let doubled_margin_vertical = margin.vertical.saturating_mul(2);
+        let doubled_margin_horizontal = (margin.horizontal as u32) * 2;
+        let doubled_margin_vertical = (margin.vertical as u32) * 2;
 
-        if self.width < doubled_margin_horizontal || self.height < doubled_margin_vertical {
+        if (self.width as u32) < doubled_margin_horizontal
+            || (self.height as u32) < doubled_margin_vertical
+        {
             Self::ZERO
         } else {
             Self {
                 x: self.x.saturating_add(margin.horizontal),
                 y: self.y.saturating_add(margin.vertical),
-                width: self.width.saturating_sub(doubled_margin_horizontal),
-                height: self.height.saturating_sub(doubled_margin_vertical),
+                width: self.width - (doubled_margin_horizontal as u16),
+                height: self.height - (doubled_margin_vertical as u16),
             }
         }
     }
@@ -403,8 +405,10 @@ impl Rect {
     /// ```
     #[must_use = "method returns the modified value"]
     pub fn clamp(self, other: Self) -> Self {
-        let width = self.width.min(other.width);
-        let height = self.height.min(other.height);
+        let max_width = other.right().saturating_sub(other.x);
+        let max_height = other.bottom().saturating_sub(other.y);
+        let width = self.width.min(max_width);
+        let height = self.height.min(max_height);
         let x = self.x.clamp(other.x, other.right().saturating_sub(width));
         let y = self.y.clamp(other.y, other.bottom().saturating_sub(height));
         Self::new(x, y, width, height)
