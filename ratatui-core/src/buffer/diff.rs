@@ -117,9 +117,8 @@ impl<'prev, 'next> BufferDiff<'prev, 'next> {
                 &self.prev[j]
             };
             let next_trailing = &self.next[j];
-            style_is_visible_on_blank(next_trailing)
-                || (style_is_visible_on_blank(prev_trailing)
-                    && blank_style_changed(next_trailing, prev_trailing))
+            style_is_visible_on_blank(prev_trailing)
+                && blank_style_changed(next_trailing, prev_trailing)
         })
     }
 
@@ -263,9 +262,8 @@ impl<'next> Iterator for BufferDiff<'_, 'next> {
                     let previous_width = previous.cell_width() as usize;
                     let previous_style_is_visible_on_blank = style_is_visible_on_blank(previous);
 
-                    // Refresh trailing cells before repainting a wide glyph when its blank-visible
-                    // style changed or either buffer's trailing columns carry a blank-visible
-                    // style that must be seeded or cleared.
+                    // Clear or update stale blank-visible styles from trailing cells before
+                    // repainting a wide glyph.
                     if cell_width > 1
                         && self.wide_glyph_trailing_needs_refresh(
                             i, cell_width, len, current, previous,
@@ -560,34 +558,34 @@ mod tests {
     }
 
     #[test]
-    fn highlighting_wide_glyph_row_seeds_trailing_cell_before_repaint() {
+    fn highlighting_plain_wide_glyph_row_skips_trailing_cells() {
         use crate::style::Style;
 
         let area = Rect::new(0, 0, 4, 1);
         let mut prev = Buffer::empty(area);
         prev.set_string(0, 0, "说明", Style::default());
 
-        let mut next = Buffer::empty(area);
-        next.set_string(0, 0, "说明", Style::default());
-        next.set_style(area, Style::new().bg(Color::Blue));
+        // Both set_style and set_string should skip trailing cells when going from plain -> styled.
+        let mut next_set_style = Buffer::empty(area);
+        next_set_style.set_string(0, 0, "说明", Style::default());
+        next_set_style.set_style(area, Style::new().bg(Color::Blue));
 
-        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
+        let mut next_set_string = Buffer::empty(area);
+        next_set_string.set_string(0, 0, "说明", Style::new().bg(Color::Blue));
 
-        assert_eq!(
-            diff.iter()
-                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
-                .collect::<Vec<_>>(),
-            [
-                (1, 0, " ", Color::Blue),
-                (0, 0, "说", Color::Blue),
-                (3, 0, " ", Color::Blue),
-                (2, 0, "明", Color::Blue),
-            ]
-        );
+        for next in [&next_set_style, &next_set_string] {
+            let diff: Vec<_> = BufferDiff::new(&prev, next).collect();
+            assert_eq!(
+                diff.iter()
+                    .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                    .collect::<Vec<_>>(),
+                [(0, 0, "说", Color::Blue), (2, 0, "明", Color::Blue)]
+            );
+        }
     }
 
     #[test]
-    fn replacing_wide_glyph_inside_styled_region_reseeds_trailing_cell() {
+    fn replacing_wide_glyph_with_changed_background_refreshes_trailing_cell() {
         use crate::style::Style;
 
         let area = Rect::new(0, 0, 2, 1);
@@ -595,17 +593,30 @@ mod tests {
         prev.set_string(0, 0, "说", Style::default());
         prev.set_style(area, Style::new().bg(Color::Blue));
 
-        let mut next = Buffer::empty(area);
-        next.set_string(0, 0, "中", Style::default());
-        next.set_style(area, Style::new().bg(Color::Blue));
-
-        let diff: Vec<_> = BufferDiff::new(&prev, &next).collect();
-
+        // Same background: trailing cell already has the right style, so skip it.
+        let mut same_bg = Buffer::empty(area);
+        same_bg.set_string(0, 0, "中", Style::default());
+        same_bg.set_style(area, Style::new().bg(Color::Blue));
+        let same_diff: Vec<_> = BufferDiff::new(&prev, &same_bg).collect();
         assert_eq!(
-            diff.iter()
+            same_diff
+                .iter()
                 .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
                 .collect::<Vec<_>>(),
-            [(1, 0, " ", Color::Blue), (0, 0, "中", Color::Blue)]
+            [(0, 0, "中", Color::Blue)]
+        );
+
+        // Changed background: refresh trailing cell before repainting the replacement wide glyph.
+        let mut changed_bg = Buffer::empty(area);
+        changed_bg.set_string(0, 0, "中", Style::default());
+        changed_bg.set_style(area, Style::new().bg(Color::Red));
+        let changed_diff: Vec<_> = BufferDiff::new(&prev, &changed_bg).collect();
+        assert_eq!(
+            changed_diff
+                .iter()
+                .map(|(x, y, c)| (*x, *y, c.symbol(), c.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Red), (0, 0, "中", Color::Red)]
         );
     }
 
