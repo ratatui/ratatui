@@ -84,6 +84,13 @@ macro_rules! constraints {
         compile_error!("No rules expected the token `,` while trying to match the end of the macro")
     };
 
+    // This rule is triggered when there are no more input tokens to process (or only a trailing
+    // comma left from the caller). It signals the end of the macro invocation and outputs the
+    // parsed constraints as a final array.
+    ([$(,)?] -> () [ $( $parsed:tt )* ]) => {
+        [$($parsed)*]
+    };
+
     // Comma finishes a constraint element, so parse it and continue.
     // When a comma is encountered, it marks the end of a constraint element, so this rule is responsible
     // for parsing the constraint expression up to the comma and continuing the parsing process.
@@ -93,16 +100,16 @@ macro_rules! constraints {
     // [ , $($rest:tt)* ]                     -> In the rule matcher, this pattern matches a comma followed
     //                                              by the rest of the tokens. The comma signals the end of
     //                                              the current constraint element.
-    // ($($partial:tt)*)                      -> In the rule matcher, this contains the partial tokens
+    // ($($partial:tt)+)                      -> In the rule matcher, this contains the non-empty partial tokens
     //                                              accumulated so far for the current constraint element.
     // [$($parsed:tt)* ]                      -> This contains the constraints that have been successfully
     //                                              parsed so far.
-    // $crate::constraint!($($partial)*)      -> This macro call parses and expands the accumulated
+    // $crate::constraint!($($partial)+)      -> This macro call parses and expands the accumulated
     //                                              partial tokens into a single Constraint expression.
     // [$($parsed)* $crate::constraint!(...)] -> Appends the newly parsed constraint to the list of
     //                                              already parsed constraints.
-    ([ , $($rest:tt)* ] -> ($($partial:tt)*) [ $($parsed:tt)* ]) => {
-        $crate::constraints!([$($rest)*] -> () [$($parsed)* $crate::constraint!($($partial)*) ,])
+    ([ , $($rest:tt)* ] -> ($($partial:tt)+) [ $($parsed:tt)* ]) => {
+        $crate::constraints!([$($rest)*] -> () [$($parsed)* $crate::constraint!($($partial)+) ,])
     };
 
     // Semicolon indicates that there's repetition. The trailing comma is required because the 'entrypoint'
@@ -144,12 +151,6 @@ macro_rules! constraints {
     // [$($parsed)* ]                      -> These are passed on to the next match untouched.
     ([ $head:tt $($rest:tt)* ] -> ($($partial:tt)*) [ $($parsed:tt)* ]) => {
         $crate::constraints!([$($rest)*] -> ($($partial)* $head) [$($parsed)* ])
-    };
-
-    // This rule is triggered when there are no more input tokens to process. It signals the end of the
-    // macro invocation and outputs the parsed constraints as a final array.
-    ([$(,)?]  -> () [ $( $parsed:tt )* ]) => {
-        [$($parsed)*]
     };
 
     // Entrypoint where there's no comma at the end.

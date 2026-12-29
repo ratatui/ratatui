@@ -96,6 +96,19 @@ fn layout_constraints_macro() {
     let [a, b] = constraints![ == 1/2; 2 ];
     assert_eq!(a, Constraint::Ratio(1, 2));
     assert_eq!(b, Constraint::Ratio(1, 2));
+
+    let [a] = constraints![== 50,];
+    assert_eq!(a, Constraint::Length(50));
+
+    let [a, b] = constraints![
+        == 1/2,
+        == 2,
+    ];
+    assert_eq!(a, Constraint::Ratio(1, 2));
+    assert_eq!(b, Constraint::Length(2));
+
+    let _ = vertical![== 50, == 30%,];
+    let _ = horizontal![== 1/3, >= 100,];
 }
 
 #[test]
