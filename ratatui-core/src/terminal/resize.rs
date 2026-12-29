@@ -55,7 +55,6 @@ impl<B: Backend> Terminal<B> {
                 Viewport::Inline(_) => {}
                 Viewport::Fullscreen => next_area.y = 0,
                 Viewport::Fixed(_) => {
-                    next_area.y = 0;
                     self.backend.clear_region(ClearType::All)?;
                 }
             }
@@ -299,6 +298,59 @@ mod tests {
             terminal.buffers[1 - terminal.current].area,
             terminal.viewport_area
         );
+    }
+
+    #[test]
+    fn resize_fixed_horizontal_shrink_preserves_y_and_is_idempotent() {
+        let backend = TestBackend::new(40, 20);
+        let initial = Rect::new(10, 5, 20, 4);
+        let mut terminal = Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport: Viewport::Fixed(initial),
+            },
+        )
+        .unwrap();
+
+        let narrower = Rect::new(10, 5, 15, 4);
+        terminal.resize(narrower).unwrap();
+
+        assert_eq!(terminal.viewport_area, narrower);
+        assert_eq!(terminal.last_known_area, narrower);
+        assert_eq!(terminal.buffers[terminal.current].area, narrower);
+        assert_eq!(terminal.buffers[1 - terminal.current].area, narrower);
+
+        let completed = terminal
+            .draw(|f| {
+                assert_eq!(f.area(), narrower);
+                f.render_widget("hi", f.area());
+            })
+            .unwrap();
+        assert_eq!(completed.area, narrower);
+        assert_eq!(completed.buffer.area, narrower);
+        assert_eq!(terminal.backend().buffer()[(10, 5)].symbol(), "h");
+        assert_eq!(terminal.backend().buffer()[(11, 5)].symbol(), "i");
+        assert_eq!(terminal.backend().buffer()[(10, 0)].symbol(), " ");
+
+        // Resizing to the same area again must be idempotent.
+        terminal.resize(narrower).unwrap();
+        assert_eq!(terminal.viewport_area, narrower);
+        assert_eq!(terminal.last_known_area, narrower);
+    }
+
+    #[test]
+    fn resize_fixed_same_width_does_not_clear_all() {
+        let backend = ClearBackend::default();
+        let mut terminal = Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(10, 5, 20, 4)),
+            },
+        )
+        .unwrap();
+        terminal.backend_mut().0.clear();
+        terminal.resize(Rect::new(10, 5, 20, 6)).unwrap();
+        assert_eq!(terminal.backend().0, &[]);
     }
 
     #[test]
