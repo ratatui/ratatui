@@ -178,6 +178,8 @@ impl<B: Backend> Terminal<B> {
     pub(super) fn clear_viewport(&mut self) -> Result<(), B::Error> {
         match self.viewport {
             Viewport::Fullscreen => self.backend.clear_region(ClearType::All)?,
+            // An empty viewport has nothing to clear, and its origin may be past the last row.
+            Viewport::Inline(_) if self.viewport_area.is_empty() => {}
             Viewport::Inline(_) => {
                 self.backend
                     .set_cursor_position(self.viewport_area.as_position())?;
@@ -294,6 +296,24 @@ mod tests {
             terminal.buffers[terminal.current],
             Buffer::empty(terminal.viewport_area)
         );
+    }
+
+    /// Inserting enough lines pushes an empty viewport just past the last row. Terminals keep the
+    /// cursor on the screen, so clearing from there would erase the last line.
+    #[test]
+    fn clear_empty_inline_viewport_keeps_inserted_lines() {
+        let backend = TestBackend::new(3, 2);
+        let viewport = Viewport::Inline(0);
+        let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport }).unwrap();
+        terminal
+            .insert_before(2, |buffer| {
+                *buffer = Buffer::filled(buffer.area, Cell::new("x"));
+            })
+            .unwrap();
+
+        terminal.clear().unwrap();
+
+        terminal.backend().assert_buffer_lines(["xxx", "xxx"]);
     }
 
     #[test]

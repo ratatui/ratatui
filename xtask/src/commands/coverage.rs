@@ -17,6 +17,10 @@ impl Run for Coverage {
             "--workspace",
             "--exclude",
             "ratatui-crossterm",
+            // Property tests run most code without checking its exact result, so counting them
+            // would hide missing unit tests.
+            "--exclude",
+            "ratatui-proptest",
             "--all-features",
             "--no-report",
         ];

@@ -13,6 +13,9 @@ pub struct Rows {
 impl Rows {
     /// Creates a new `Rows` iterator.
     pub const fn new(rect: Rect) -> Self {
+        // Trim any part of the rect past `u16::MAX`, so `rect.height` is the number of rows
+        // the iterator yields.
+        let rect = rect.intersection(Rect::MAX);
         Self {
             rect,
             current_row_fwd: rect.y,
@@ -75,6 +78,9 @@ pub struct Columns {
 impl Columns {
     /// Creates a new `Columns` iterator.
     pub const fn new(rect: Rect) -> Self {
+        // Trim any part of the rect past `u16::MAX`, so `rect.width` is the number of columns
+        // the iterator yields.
+        let rect = rect.intersection(Rect::MAX);
         Self {
             rect,
             current_column_fwd: rect.x,
@@ -137,6 +143,9 @@ pub struct Positions {
 impl Positions {
     /// Creates a new `Positions` iterator.
     pub const fn new(rect: Rect) -> Self {
+        // Trim any part of the rect past `u16::MAX`, so `rect.width` is the number of columns
+        // `next` visits in each row.
+        let rect = rect.intersection(Rect::MAX);
         Self {
             rect,
             current_position: Position::new(rect.x, rect.y),
@@ -168,11 +177,11 @@ impl Iterator for Positions {
         if row_count == 0 {
             return (0, Some(0));
         }
-        let column_count = self.rect.right().saturating_sub(self.current_position.x);
-        // subtract 1 from the row count to account for the current row
-        let count = (row_count - 1)
-            .saturating_mul(self.rect.width)
-            .saturating_add(column_count) as usize;
+        // Count in usize: the product of two u16 values always fits, so nothing saturates.
+        let full_rows = usize::from(row_count - 1);
+        let width = usize::from(self.rect.width);
+        let current_row = usize::from(self.rect.right() - self.current_position.x);
+        let count = full_rows * width + current_row;
         (count, Some(count))
     }
 }
@@ -287,9 +296,10 @@ mod tests {
         assert_eq!(columns.size_hint(), (0, Some(0)));
     }
 
-    /// We allow a total of `65536` columns in the range `(0..=65535)`.  In this test we iterate
-    /// forward and skip the first `65534` columns, and expect the next column to be `65535` and
-    /// the subsequent columns to be `None`.
+    /// `right()` is the first column after the rect and is a `u16`, so the widest rect,
+    /// `Rect::new(0, 0, u16::MAX, 1)`, covers columns `0..u16::MAX`. Column `u16::MAX` itself
+    /// can never be inside a rect. This test skips forward to the last column, `u16::MAX - 1`, and
+    /// then expects `None`.
     #[test]
     fn columns_max() {
         let rect = Rect::new(0, 0, u16::MAX, 1);
@@ -298,15 +308,68 @@ mod tests {
         assert_eq!(columns.next(), None);
     }
 
-    /// We allow a total of `65536` columns in the range `(0..=65535)`.  In this test we iterate
-    /// backward and skip the last `65534` columns, and expect the next column to be `0` and the
-    /// subsequent columns to be `None`.
+    /// `right()` is the first column after the rect and is a `u16`, so the widest rect,
+    /// `Rect::new(0, 0, u16::MAX, 1)`, covers columns `0..u16::MAX`. Column `u16::MAX` itself
+    /// can never be inside a rect. This test skips backward to column `0`, and then expects
+    /// `None`.
     #[test]
     fn columns_min() {
         let rect = Rect::new(0, 0, u16::MAX, 1);
         let mut columns = Columns::new(rect).rev().skip(usize::from(u16::MAX - 1));
         assert_eq!(columns.next(), Some(Rect::new(0, 0, 1, 1)));
         assert_eq!(columns.next(), None);
+        assert_eq!(columns.next(), None);
+    }
+
+    /// A struct literal can describe a rect that runs past `u16::MAX` on both axes. Only the rows
+    /// before `u16::MAX` exist, each row is trimmed to the columns before `u16::MAX`, and the
+    /// hint must agree from both ends.
+    #[test]
+    fn rows_past_u16_max() {
+        let rect = Rect {
+            x: u16::MAX - 1,
+            y: u16::MAX - 2,
+            width: 10,
+            height: 10,
+        };
+        let mut rows = Rows::new(rect);
+        assert_eq!(rows.size_hint(), (2, Some(2)));
+        assert_eq!(
+            rows.next(),
+            Some(Rect::new(u16::MAX - 1, u16::MAX - 2, 1, 1))
+        );
+        assert_eq!(rows.size_hint(), (1, Some(1)));
+        assert_eq!(
+            rows.next_back(),
+            Some(Rect::new(u16::MAX - 1, u16::MAX - 1, 1, 1))
+        );
+        assert_eq!(rows.size_hint(), (0, Some(0)));
+        assert_eq!(rows.next(), None);
+    }
+
+    /// A struct literal can describe a rect that runs past `u16::MAX` on both axes. Only the
+    /// columns before `u16::MAX` exist, each column is trimmed to the rows before `u16::MAX`, and
+    /// the hint must agree from both ends.
+    #[test]
+    fn columns_past_u16_max() {
+        let rect = Rect {
+            x: u16::MAX - 2,
+            y: u16::MAX - 1,
+            width: 10,
+            height: 10,
+        };
+        let mut columns = Columns::new(rect);
+        assert_eq!(columns.size_hint(), (2, Some(2)));
+        assert_eq!(
+            columns.next(),
+            Some(Rect::new(u16::MAX - 2, u16::MAX - 1, 1, 1))
+        );
+        assert_eq!(columns.size_hint(), (1, Some(1)));
+        assert_eq!(
+            columns.next_back(),
+            Some(Rect::new(u16::MAX - 1, u16::MAX - 1, 1, 1))
+        );
+        assert_eq!(columns.size_hint(), (0, Some(0)));
         assert_eq!(columns.next(), None);
     }
 
@@ -325,6 +388,98 @@ mod tests {
         assert_eq!(positions.size_hint(), (0, Some(0)));
         assert_eq!(positions.next(), None);
         assert_eq!(positions.size_hint(), (0, Some(0)));
+    }
+
+    #[test]
+    fn positions_size_hint_exceeds_u16() {
+        let mut positions = Rect::new(1, 2, 300, 300).positions();
+        assert_eq!(positions.size_hint(), (90_000, Some(90_000)));
+        assert_eq!(positions.next(), Some(Position::new(1, 2)));
+        assert_eq!(positions.size_hint(), (89_999, Some(89_999)));
+        assert_eq!(positions.count(), 89_999);
+    }
+
+    /// The largest possible rect has `u16::MAX * u16::MAX` positions, which needs 32 bits.
+    #[test]
+    fn positions_size_hint_max_rect() {
+        let positions = Rect::new(0, 0, u16::MAX, u16::MAX).positions();
+        let count = usize::from(u16::MAX) * usize::from(u16::MAX);
+        assert_eq!(positions.size_hint(), (count, Some(count)));
+    }
+
+    /// A rect whose right and bottom edges are exactly `u16::MAX` loses nothing to clamping.
+    #[test]
+    fn positions_rect_ending_at_u16_max() {
+        let mut positions = Rect::new(u16::MAX - 2, u16::MAX - 2, 2, 2).positions();
+        assert_eq!(positions.size_hint(), (4, Some(4)));
+        assert_eq!(
+            positions.next(),
+            Some(Position::new(u16::MAX - 2, u16::MAX - 2))
+        );
+        assert_eq!(
+            positions.next(),
+            Some(Position::new(u16::MAX - 1, u16::MAX - 2))
+        );
+        assert_eq!(positions.size_hint(), (2, Some(2)));
+        assert_eq!(
+            positions.next(),
+            Some(Position::new(u16::MAX - 2, u16::MAX - 1))
+        );
+        assert_eq!(
+            positions.next(),
+            Some(Position::new(u16::MAX - 1, u16::MAX - 1))
+        );
+        assert_eq!(positions.size_hint(), (0, Some(0)));
+        assert_eq!(positions.next(), None);
+    }
+
+    /// A struct literal can describe a rect that runs past `u16::MAX` horizontally. The hint must
+    /// count only the columns `next` visits, on every step including across row wraps.
+    #[test]
+    fn positions_size_hint_width_past_u16_max() {
+        let rect = Rect {
+            x: u16::MAX - 2,
+            y: 0,
+            width: 10,
+            height: 3,
+        };
+        let mut positions = rect.positions();
+        for remaining in (0..=6).rev() {
+            assert_eq!(positions.size_hint(), (remaining, Some(remaining)));
+            assert_eq!(positions.next().is_some(), remaining > 0);
+        }
+    }
+
+    /// The same for a rect that runs past `u16::MAX` vertically.
+    #[test]
+    fn positions_size_hint_height_past_u16_max() {
+        let rect = Rect {
+            x: 0,
+            y: u16::MAX - 2,
+            width: 3,
+            height: 10,
+        };
+        let mut positions = rect.positions();
+        for remaining in (0..=6).rev() {
+            assert_eq!(positions.size_hint(), (remaining, Some(remaining)));
+            assert_eq!(positions.next().is_some(), remaining > 0);
+        }
+    }
+
+    /// The same for a rect that runs past `u16::MAX` on both axes, leaving a 2x2 corner.
+    #[test]
+    fn positions_size_hint_both_axes_past_u16_max() {
+        let rect = Rect {
+            x: u16::MAX - 2,
+            y: u16::MAX - 2,
+            width: 10,
+            height: 10,
+        };
+        let mut positions = rect.positions();
+        for remaining in (0..=4).rev() {
+            assert_eq!(positions.size_hint(), (remaining, Some(remaining)));
+            assert_eq!(positions.next().is_some(), remaining > 0);
+        }
     }
 
     #[test]

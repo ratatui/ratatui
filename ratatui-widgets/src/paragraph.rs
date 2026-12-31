@@ -517,12 +517,38 @@ impl Paragraph<'_> {
             render_lines(line_composer, text_area, buf);
         } else {
             // avoid unnecessary work by skipping directly to the relevant line before rendering
+            let visible = self.text.iter().skip(self.vertical_scroll);
+            let visible = visible.take(text_area.height.into());
+            if self.horizontal_scroll == 0 && visible.clone().all(is_printable_ascii) {
+                for (line, row) in visible.zip(text_area.rows()) {
+                    self.render_ascii_line(line, row, buf);
+                }
+                return;
+            }
             let lines = styled.skip(self.vertical_scroll);
             let mut line_composer = LineTruncator::new(lines, text_area.width);
             line_composer.set_horizontal_offset(self.horizontal_scroll);
             render_lines(line_composer, text_area, buf);
         }
     }
+
+    /// Renders an unwrapped line of printable ASCII, where each byte is one cell.
+    fn render_ascii_line(&self, line: &Line, row: Rect, buf: &mut Buffer) {
+        let width = line.width().min(row.width.into()) as u16;
+        let alignment = line.alignment.unwrap_or(self.alignment);
+        let mut x = row.x + get_line_offset(width, row.width, alignment);
+        let line_style = self.text.style.patch(line.style);
+        for span in &line.spans {
+            let max_width = usize::from(row.right() - x);
+            let style = line_style.patch(span.style);
+            (x, _) = buf.set_stringn(x, row.y, &span.content, max_width, style);
+        }
+    }
+}
+
+fn is_printable_ascii(line: &Line) -> bool {
+    let mut bytes = line.spans.iter().flat_map(|span| span.content.bytes());
+    bytes.all(|byte| (b' '..=b'~').contains(&byte))
 }
 
 fn render_lines<'a, C: LineComposer<'a>>(mut composer: C, area: Rect, buf: &mut Buffer) {

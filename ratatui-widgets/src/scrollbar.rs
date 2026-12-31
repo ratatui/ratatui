@@ -617,11 +617,17 @@ impl Scrollbar<'_> {
     ///
     /// This method returns the length of the start, thumb, and end as a tuple.
     fn part_lengths(&self, area: Rect, state: &ScrollbarState) -> (usize, usize, usize) {
-        // This integer division rounds to the nearest integer, but rounding up instead of
-        // rounding down (as is the case for plain integer division).
+        // This returns `value * scale / total`, rounded to the nearest integer, but rounding
+        // up instead of rounding down (as is the case for plain integer division).
+        //
+        // The arithmetic is performed in `u128`: for extreme state values (for example a
+        // `viewport_content_length` of `usize::MAX`) the intermediate product and the rounding
+        // offset do not fit in a `usize`, which panicked in debug builds and rendered a too
+        // short thumb in release builds.
         #[inline]
-        const fn rounding_divide(numerator: usize, denominator: usize) -> usize {
-            (numerator + denominator / 2) / denominator
+        const fn rounded_ratio(value: usize, scale: usize, total: u128) -> usize {
+            let numerator = value as u128 * scale as u128;
+            ((numerator + total / 2) / total) as usize
         }
 
         let track_length = self.track_length_excluding_arrow_heads(area) as usize;
@@ -634,18 +640,15 @@ impl Scrollbar<'_> {
 
         let max_position = state.content_length.saturating_sub(1);
         let start_position = state.position.clamp(0, max_position);
-        let max_viewport_position = max_position.saturating_add(viewport_length);
+        let max_viewport_position = max_position as u128 + viewport_length as u128;
 
         if max_viewport_position == 0 {
             // just in case to prevent division by zero
             return (0, track_length, 0);
         }
 
-        let thumb_length = rounding_divide(
-            viewport_length.saturating_mul(track_length),
-            max_viewport_position,
-        )
-        .clamp(1, track_length);
+        let thumb_length = rounded_ratio(viewport_length, track_length, max_viewport_position)
+            .clamp(1, track_length);
 
         let thumb_travel = track_length.saturating_sub(thumb_length);
 
@@ -659,16 +662,12 @@ impl Scrollbar<'_> {
             // The content fits inside the viewport, so there is nothing to scroll and the
             // position carries no information. Keep the historical rendering in that case so
             // that non-scrollable content is unaffected.
-            rounding_divide(
-                start_position.saturating_mul(track_length),
-                max_viewport_position,
-            )
+            rounded_ratio(start_position, track_length, max_viewport_position)
         } else {
-            rounding_divide(
-                start_position
-                    .min(max_scroll_position)
-                    .saturating_mul(thumb_travel),
-                max_scroll_position,
+            rounded_ratio(
+                start_position.min(max_scroll_position),
+                thumb_travel,
+                max_scroll_position as u128,
             )
         }
         // Clamp so the thumb always fits within the track (`thumb_start + thumb_length <=
@@ -1445,6 +1444,36 @@ mod tests {
         scrollbar.render(buffer.area, &mut buffer, &mut state);
         assert_eq!(buffer, Buffer::with_lines([expected]));
     }
+
+    /// Regression test for arithmetic overflow in `part_lengths`.
+    ///
+    /// The intermediate arithmetic used to be performed in `usize`, so extreme state values
+    /// overflowed: a `viewport_content_length` of `usize::MAX` panicked in debug builds, and a
+    /// content length of `usize::MAX` overflowed while positioning the thumb.
+    #[rstest]
+    #[case::maximum_viewport(
+        ScrollbarState::new(100).position(99).viewport_content_length(usize::MAX),
+        "##########"
+    )]
+    #[case::maximum_content(
+        ScrollbarState::new(usize::MAX).position(usize::MAX - 1).viewport_content_length(2),
+        "---------#"
+    )]
+    #[case::maximum_content_and_viewport(
+        ScrollbarState::new(usize::MAX).viewport_content_length(usize::MAX),
+        "#####-----"
+    )]
+    fn render_scrollbar_with_extreme_state_values(
+        #[case] state: ScrollbarState,
+        #[case] expected: &str,
+        scrollbar_no_arrows: Scrollbar,
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, expected.width() as u16, 1));
+        let mut state = state;
+        scrollbar_no_arrows.render(buffer.area, &mut buffer, &mut state);
+        assert_eq!(buffer, Buffer::with_lines([expected]));
+    }
+
     #[rstest]
     fn render_scrollbar_outside_buffer_is_noop(
         #[values(

@@ -1,0 +1,17 @@
+[package]
+name = "ratatui-proptest"
+description = "Property tests for ratatui-core, ratatui-widgets and ratatui-calendar."
+publish = false
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest = { workspace = true }
+ratatui-calendar.workspace = true
+ratatui-core.workspace = true
+ratatui-widgets.workspace = true
+
+[lints]
+workspace = true

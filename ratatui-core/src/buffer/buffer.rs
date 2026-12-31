@@ -503,13 +503,9 @@ impl Buffer {
         let mut remaining_width = self.area.right().saturating_sub(x).min(max_width);
         let string = string.as_ref();
         let style = style.into();
-        // Each printable ASCII byte is its own grapheme one cell wide, so writing the bytes
-        // straight into the row gives the same cells as the grapheme path below, without
-        // segmenting the string.
-        let is_printable_ascii = string
-            .bytes()
-            .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte));
-        if is_printable_ascii {
+        // Writing the bytes straight into the row gives the same cells as the grapheme path below,
+        // without segmenting the string.
+        if is_printable_ascii(string) {
             let width = string.len().min(usize::from(remaining_width));
             let start = self.index_of(x, y);
             let row = &mut self.content[start..start + width];
@@ -671,9 +667,14 @@ impl Buffer {
     pub fn set_style<S: Into<Style>>(&mut self, area: Rect, style: S) {
         let style = style.into();
         let area = self.area.intersection(area);
+        // Most widgets are unstyled.
+        if area.is_empty() || style == Style::new() {
+            return;
+        }
         for y in area.top()..area.bottom() {
-            for x in area.left()..area.right() {
-                self[(x, y)].set_style(style);
+            let start = self.index_of(area.x, y);
+            for cell in &mut self.content[start..start + usize::from(area.width)] {
+                cell.set_style(style);
             }
         }
     }
@@ -700,30 +701,12 @@ impl Buffer {
     /// Merge an other buffer into this one
     pub fn merge(&mut self, other: &Self) {
         let area = self.area.union(other.area);
-        self.content.resize(area.area() as usize, Cell::EMPTY);
-
-        // Move original content to the appropriate space
-        let size = self.area.area() as usize;
-        for i in (0..size).rev() {
-            let (x, y) = self.pos_of(i);
-            // New index in content
-            let k = ((y - area.y) * area.width + x - area.x) as usize;
-            if i != k {
-                self.content[k] = self.content[i].clone();
-                self.content[i].reset();
-            }
-        }
-
-        // Push content of the other buffer into this one (may erase previous
-        // data)
-        let size = other.area.area() as usize;
-        for i in 0..size {
-            let (x, y) = other.pos_of(i);
-            // New index in content
-            let k = ((y - area.y) * area.width + x - area.x) as usize;
-            self.content[k] = other.content[i].clone();
-        }
-        self.area = area;
+        let content = area
+            .positions()
+            .map(|position| other.cell(position).or_else(|| self.cell(position)))
+            .map(|cell| cell.cloned().unwrap_or(Cell::EMPTY))
+            .collect();
+        *self = Self { area, content };
     }
 
     /// Collects the diff between `self` and `other` into a `Vec`.
@@ -772,6 +755,13 @@ impl Buffer {
     pub fn diff_iter<'prev, 'next>(&'prev self, other: &'next Self) -> BufferDiff<'prev, 'next> {
         BufferDiff::new(self, other)
     }
+}
+
+/// Whether `text` has only printable ASCII characters, so that each byte is a grapheme one cell
+/// wide.
+pub(crate) fn is_printable_ascii(text: &str) -> bool {
+    text.bytes()
+        .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte))
 }
 
 impl<P: Into<Position>> Index<P> for Buffer {
@@ -1553,6 +1543,13 @@ mod tests {
     }
 
     #[test]
+    fn set_style_ignores_an_area_without_columns() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 2));
+        buffer.set_style(Rect::new(2, 0, 0, 2), Style::new().red());
+        assert_eq!(buffer, Buffer::empty(Rect::new(0, 0, 2, 2)));
+    }
+
+    #[test]
     fn diff_empty_empty() {
         let area = Rect::new(0, 0, 40, 40);
         let prev = Buffer::empty(area);
@@ -1766,8 +1763,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case(Rect::new(0, 0, 2, 2), Rect::new(0, 2, 2, 2), ["11", "11", "22", "22"])]
-    #[case(Rect::new(2, 2, 2, 2), Rect::new(0, 0, 2, 2), ["22  ", "22  ", "  11", "  11"])]
+    #[case::below(Rect::new(0, 0, 2, 2), Rect::new(0, 2, 2, 2), ["11", "11", "22", "22"])]
+    #[case::beside(Rect::new(0, 0, 2, 2), Rect::new(2, 0, 2, 2), ["1122", "1122"])]
+    #[case::diagonal(Rect::new(2, 2, 2, 2), Rect::new(0, 0, 2, 2), ["22  ", "22  ", "  11", "  11"])]
+    #[case::inside(Rect::new(0, 0, 4, 3), Rect::new(1, 1, 2, 1), ["1111", "1221", "1111"])]
+    #[case::covering(Rect::new(1, 1, 2, 1), Rect::new(0, 0, 4, 3), ["2222", "2222", "2222"])]
+    #[case::empty(Rect::new(0, 0, 2, 2), Rect::ZERO, ["11", "11"])]
     fn merge<'line, Lines>(#[case] one: Rect, #[case] two: Rect, #[case] expected: Lines)
     where
         Lines: IntoIterator,
@@ -1808,6 +1809,54 @@ mod tests {
             height: 4,
         };
         assert_eq!(one, expected);
+    }
+
+    /// The first buffer's cells move when the merged buffer is wider, so check that they keep their
+    /// style and diff option, and that gaps are filled with empty cells.
+    #[test]
+    fn merge_keeps_styles_and_diff_options() {
+        let mut red = Cell::new("r");
+        red.set_fg(Color::Red).set_diff_option(CellDiffOption::Skip);
+        let mut blue = Cell::new("b");
+        blue.set_bg(Color::Blue)
+            .set_diff_option(CellDiffOption::AlwaysUpdate);
+
+        let mut buffer = Buffer::filled(Rect::new(0, 0, 1, 2), red.clone());
+        buffer.merge(&Buffer::filled(Rect::new(1, 1, 1, 1), blue.clone()));
+
+        assert_eq!(buffer.area, Rect::new(0, 0, 2, 2));
+        assert_eq!(buffer.content, [red.clone(), Cell::EMPTY, red, blue]);
+    }
+
+    /// Coordinates are `u16`, but a buffer can hold more cells than a `u16` can count. Calculating
+    /// cell indexes as `u16` panics in debug builds, and writes to the wrong cells in release
+    /// builds. Here, the last row starts at index 256 * 256 = 65,536, one past `u16::MAX`.
+    #[test]
+    fn merge_more_cells_than_u16_max() {
+        let mut buffer = Buffer::filled(Rect::new(0, 0, 256, 256), Cell::new("a"));
+        let last_row = Buffer::filled(Rect::new(0, 256, 256, 1), Cell::new("b"));
+
+        buffer.merge(&last_row);
+
+        let mut expected = Buffer::filled(Rect::new(0, 0, 256, 257), Cell::new("a"));
+        expected.content[256 * 256..].fill(Cell::new("b"));
+        assert_eq!(buffer, expected);
+    }
+
+    /// A buffer with fewer cells than `u16::MAX` can still overflow if its `x` offset is added to
+    /// the index before the area's offset is subtracted. Here, the last row starts at index
+    /// 654 * 100 = 65,400, and adding an `x` of up to 199 goes past `u16::MAX`.
+    #[test]
+    fn merge_index_plus_x_offset_exceeds_u16_max() {
+        let area = Rect::new(100, 0, 100, 655);
+        let mut buffer = Buffer::filled(area, Cell::new("a"));
+        let first_cell = Buffer::filled(Rect::new(100, 0, 1, 1), Cell::new("b"));
+
+        buffer.merge(&first_cell);
+
+        let mut expected = Buffer::filled(area, Cell::new("a"));
+        expected[(100, 0)] = Cell::new("b");
+        assert_eq!(buffer, expected);
     }
 
     #[rstest]

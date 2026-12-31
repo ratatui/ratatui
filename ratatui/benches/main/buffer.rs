@@ -3,7 +3,9 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Rect, Size};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
+
+use super::apps;
 
 criterion::criterion_group!(
     benches,
@@ -15,7 +17,9 @@ criterion::criterion_group!(
     diff_full_change,
     diff_partial_change,
     diff_multi_width,
-    diff_emoji
+    diff_emoji,
+    diff_apps,
+    set_style
 );
 
 /// A reasonable terminal size, and a size that's probably too big to be useful
@@ -167,6 +171,48 @@ fn emoji_rows(size: Size) -> Buffer {
         buffer.set_string(0, y, &row, Style::default());
     }
     buffer
+}
+
+/// Diffing consecutive screens of realistic apps, which mix text, borders, colors and blanks.
+///
+/// The other diff benchmarks repeat one string or change every nth cell, which real screens don't
+/// do. The `frame` benchmarks draw the same apps, so the two show how much of a frame the diff
+/// takes.
+fn diff_apps(c: &mut Criterion) {
+    let mut group = c.benchmark_group("buffer/diff_apps");
+    let size = Size::new(200, 50);
+    for (name, app) in apps::APPS {
+        let previous = apps::screen(app, 0, size);
+        let next = apps::screen(app, 1, size);
+        group.bench_function(name, |b| {
+            // Counting the updates visits them all without the cost of collecting them.
+            b.iter(|| black_box(&previous).diff_iter(black_box(&next)).count());
+        });
+    }
+    group.finish();
+}
+
+/// Styles a 200x50 buffer, which most widgets do with their area, often with an empty style.
+///
+/// The cost is paid for every cell of every widget, so a small slowdown here is a large one for a
+/// frame. An empty style should cost next to nothing. Underlines are separate because only they
+/// have to replace the cell's previous underline.
+fn set_style(c: &mut Criterion) {
+    let mut group = c.benchmark_group("buffer/set_style");
+    let styles = [
+        ("empty", Style::new()),
+        ("bg", Style::new().bg(Color::Blue)),
+        ("colors_and_bold", Style::new().red().on_blue().bold()),
+        ("underlined", Style::new().underlined()),
+    ];
+    let area = Rect::new(0, 0, 200, 50);
+    for (name, style) in styles {
+        group.bench_function(name, |b| {
+            let mut buffer = Buffer::empty(area);
+            b.iter(|| buffer.set_style(black_box(area), black_box(style)));
+        });
+    }
+    group.finish();
 }
 
 /// Fills every row of a 200x50 buffer with one string, as a screen of text would.

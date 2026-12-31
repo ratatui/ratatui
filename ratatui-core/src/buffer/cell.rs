@@ -191,7 +191,8 @@ impl Cell {
     ///  `style` accepts any type that is convertible to [`Style`] (e.g. [`Style`], [`Color`], or
     /// your own type that implements [`Into<Style>`]).
     pub fn set_style<S: Into<Style>>(&mut self, style: S) -> &mut Self {
-        let style = self.style().patch(style);
+        // Setting an underline removes the other underlines.
+        let style = style.into().normalize_underlines();
         if let Some(c) = style.fg {
             self.fg = c;
         }
@@ -202,7 +203,8 @@ impl Cell {
         if let Some(c) = style.underline_color {
             self.underline_color = c;
         }
-        self.modifier = style.add_modifier.difference(style.sub_modifier);
+        self.modifier.insert(style.add_modifier);
+        self.modifier.remove(style.sub_modifier);
         self
     }
 
@@ -256,9 +258,15 @@ impl PartialEq for Cell {
     /// Note that cells with no symbol (i.e., `Cell::EMPTY`) are considered equal to cells with a
     /// single space symbol. This is to ensure that empty cells are treated uniformly,
     /// regardless of how they were created
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         // Treat None and Some(" ") as equal
-        let symbols_eq = self.symbol() == other.symbol();
+        let (this, that) = (self.symbol().as_bytes(), other.symbol().as_bytes());
+        // Most symbols are a single byte, which is cheaper to compare directly than as a slice.
+        let symbols_eq = match (this, that) {
+            ([this], [that]) => this == that,
+            _ => this == that,
+        };
 
         #[cfg(feature = "underline-color")]
         let underline_color_eq = self.underline_color == other.underline_color;
@@ -315,17 +323,27 @@ impl CellWidth for Cell {
     /// and image protocols store a whole escape sequence there while still occupying a single
     /// column. Such a symbol has no meaningful unicode width, so it counts as one column.
     /// Use [`CellDiffOption::ForcedWidth`] to declare the real width of these cells.
+    #[inline]
     fn cell_width(&self) -> u16 {
         if let CellDiffOption::ForcedWidth(width) = self.diff_option {
             return width.get();
         }
         let symbol = self.symbol();
-        let width = symbol.cell_width();
-        if width > 1 && !is_single_grapheme(symbol) {
-            1
-        } else {
-            width
+        if symbol.len() == 1 {
+            return symbol.cell_width();
         }
+        multi_byte_width(symbol)
+    }
+}
+
+/// The width of a symbol longer than one byte, kept out of line so that the common case inlines.
+#[inline(never)]
+fn multi_byte_width(symbol: &str) -> u16 {
+    let width = symbol.cell_width();
+    if width > 1 && !is_single_grapheme(symbol) {
+        1
+    } else {
+        width
     }
 }
 
@@ -348,6 +366,14 @@ mod tests {
     fn cell_width_of_wide_grapheme() {
         assert_eq!(Cell::new("あ").cell_width(), 2);
         assert_eq!(Cell::new("a").cell_width(), 1);
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::two_bytes("\u{301}")]
+    #[case::three_bytes("\u{200b}")]
+    fn cell_width_of_zero_width_symbol(#[case] symbol: &'static str) {
+        assert_eq!(Cell::new(symbol).cell_width(), 0);
     }
 
     /// Image protocols keep a whole escape sequence in one symbol. Its unicode width says
@@ -533,5 +559,45 @@ mod tests {
         let cell1 = Cell::new("あ");
         let cell2 = Cell::new("い");
         assert_ne!(cell1, cell2);
+    }
+
+    #[test]
+    fn cell_eq_single_byte_symbols() {
+        assert_eq!(Cell::new("a"), Cell::new("a"));
+        assert_ne!(Cell::new("a"), Cell::new("b"));
+        assert_ne!(Cell::new("a"), Cell::new("ab"));
+        assert_eq!(Cell::EMPTY, Cell::new(" "));
+    }
+
+    /// `set_style` skips building the patched style, so check it against that definition.
+    #[test]
+    fn set_style_patches_the_style_of_the_cell() {
+        let masks = [
+            Modifier::empty(),
+            Modifier::BOLD,
+            Modifier::UNDERLINED,
+            Modifier::UNDER_CURLED | Modifier::ITALIC,
+            Modifier::UNDERLINED | Modifier::UNDER_DASHED,
+            Modifier::all(),
+        ];
+        // A cell has at most one underline.
+        for modifier in &masks[..4] {
+            for add_modifier in masks {
+                for sub_modifier in masks {
+                    let style = Style {
+                        add_modifier,
+                        sub_modifier,
+                        ..Style::new().red()
+                    };
+                    let mut cell = Cell::new("a");
+                    cell.modifier = *modifier;
+                    let patched = cell.style().patch(style);
+                    cell.set_style(style);
+                    let expected = patched.add_modifier - patched.sub_modifier;
+                    assert_eq!(cell.modifier, expected, "{modifier:?} and {style:?}");
+                    assert_eq!(cell.fg, Color::Red);
+                }
+            }
+        }
     }
 }

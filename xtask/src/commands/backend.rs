@@ -57,18 +57,13 @@ impl Run for TestBackend {
             Backend::Termina => "termina",
             Backend::Termwiz => "termwiz",
         };
-        // This is a temporary hack to run tests both with and without layout cache.
-        // https://github.com/ratatui/ratatui/issues/1820
+        // Benches don't depend on the backend; test-libs compiles and runs them once.
+        // layout-cache doesn't either; test-libs tests ratatui-core with and without it.
         run_cargo(vec![
             "test",
-            "--all-targets",
-            "--no-default-features",
-            "--features",
-            format!("{backend},layout-cache").as_str(),
-        ])?;
-        run_cargo(vec![
-            "test",
-            "--all-targets",
+            "--lib",
+            "--tests",
+            "--examples",
             "--no-default-features",
             "--features",
             backend,

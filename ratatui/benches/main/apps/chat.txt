@@ -1,0 +1,12 @@
+Where does the time go when nothing much changes on the screen?
+Mostly into rendering. The widgets draw the whole screen again for every frame, and `Buffer::diff` then finds the few cells that are different. Only those are sent to the terminal, so the output is small even though the work isn't.
+Can I skip the widgets that didn't change?
+Not on their own: the buffer starts out empty for each frame, so anything that isn't rendered disappears. You can skip the whole frame when no event arrived, which is what most apps do. If one widget is much slower than the rest, keep what it computes, such as wrapped lines, in its state and only do that work again when the text or the width changes.
+How do I find out which one is slow?
+Run the app under a profiler with a release build. Look for the `render` functions first, then for `Paragraph` with `Wrap`, long lists and tables, as these do work for text that is off screen too. If most of the time is in `Terminal::flush`, the app changes many cells per frame, and fewer color changes will help more than faster widgets.
+That worked, thanks! It was the message history.
+Good to hear. It's a common one, because the history only gets longer. Rendering just the messages that are visible keeps the time per frame the same, however long the conversation is.
+日本語の文章も折り返せますか？
+はい。日本語は単語の間に空白を入れないので、行に収まらない文は文字と文字の間で折り返されます。全角文字は二桁分の幅を使うため、一文字ずつ幅を調べる必要があり、英語の文章より処理が重くなります。
+And emoji? 👩‍💻👍🏽
+Yes ✅ Most take up two columns 🚀, and some are made of several characters, such as 👩‍💻 or 👍🏽, so they have to be measured as a whole 📏. Terminals don't always agree on how wide they are ⚠️, which can shift the rest of the line.
