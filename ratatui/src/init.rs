@@ -201,6 +201,7 @@
 //! **Important**: Call the initialization functions *after* installing any other panic hooks to
 //! ensure the terminal is restored before other hooks run.
 
+use core::sync::atomic::{AtomicU8, Ordering};
 use std::io::{self, Stdout, stdout};
 
 use ratatui_core::terminal::{Terminal, TerminalOptions};
@@ -209,6 +210,57 @@ use ratatui_crossterm::crossterm::execute;
 use ratatui_crossterm::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+
+/// Tracks whether [`try_restore`] should leave the alternate screen buffer.
+///
+/// The three states keep [`restore`] and [`try_restore`] backwards compatible for standalone
+/// callers while avoiding spurious [`LeaveAlternateScreen`] sequences when the terminal was
+/// initialized without the alternate screen or has already left it.
+struct AlternateScreenState(AtomicU8);
+
+impl AlternateScreenState {
+    /// No `init*` helper has run yet; [`try_restore`] leaves the alternate screen to preserve
+    /// backwards compatibility for standalone [`restore`] / [`try_restore`] callers.
+    const UNMANAGED: u8 = 0;
+
+    /// [`try_init`] entered the alternate screen and it has not been left yet.
+    const ACTIVE: u8 = 1;
+
+    /// The alternate screen is not active (either [`try_init_with_options`] was used, [`try_init`]
+    /// has not entered it yet, or [`try_restore`] already left it).
+    const INACTIVE: u8 = 2;
+
+    const fn new() -> Self {
+        Self(AtomicU8::new(Self::UNMANAGED))
+    }
+
+    fn mark_inactive(&self) {
+        self.0.store(Self::INACTIVE, Ordering::SeqCst);
+    }
+
+    fn mark_active(&self) {
+        self.0.store(Self::ACTIVE, Ordering::SeqCst);
+    }
+
+    fn restore(&self, leave_alternate_screen: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        match self.0.load(Ordering::SeqCst) {
+            Self::INACTIVE => Ok(()),
+            Self::ACTIVE => {
+                leave_alternate_screen()?;
+                let _ = self.0.compare_exchange(
+                    Self::ACTIVE,
+                    Self::INACTIVE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+                Ok(())
+            }
+            _ => leave_alternate_screen(),
+        }
+    }
+}
+
+static ALTERNATE_SCREEN_STATE: AlternateScreenState = AlternateScreenState::new();
 
 /// A type alias for the default terminal type.
 ///
@@ -463,9 +515,11 @@ pub fn init() -> DefaultTerminal {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn try_init() -> io::Result<DefaultTerminal> {
+    ALTERNATE_SCREEN_STATE.mark_inactive();
     set_panic_hook();
     enable_raw_mode()?;
     execute!(stdout(), EnterAlternateScreen)?;
+    ALTERNATE_SCREEN_STATE.mark_active();
     let backend = CrosstermBackend::new(stdout());
     Terminal::new(backend)
 }
@@ -482,8 +536,9 @@ pub fn try_init() -> io::Result<DefaultTerminal> {
 /// - A panic hook is installed that restores the terminal before panicking.
 ///
 /// Unlike [`init`], this function does not enter the alternate screen buffer as this may not be
-/// desired in all cases. If you need the alternate screen buffer, you should enable it manually
-/// after calling this function.
+/// desired in all cases, and [`restore`] / [`try_restore`] (including the installed panic hook)
+/// will not leave the alternate screen buffer either. If you need the alternate screen buffer,
+/// you should enable and leave it manually after calling this function.
 ///
 /// For more control over the terminal initialization, use [`Terminal::with_options`].
 ///
@@ -530,8 +585,9 @@ pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
 /// - A panic hook is installed that restores the terminal before panicking.
 ///
 /// Unlike [`try_init`], this function does not enter the alternate screen buffer as this may not be
-/// desired in all cases. If you need the alternate screen buffer, you should enable it manually
-/// after calling this function.
+/// desired in all cases, and [`restore`] / [`try_restore`] (including the installed panic hook)
+/// will not leave the alternate screen buffer either. If you need the alternate screen buffer,
+/// you should enable and leave it manually after calling this function.
 ///
 /// If any of these steps fail, the error is returned.
 ///
@@ -558,6 +614,7 @@ pub fn init_with_options(options: TerminalOptions) -> DefaultTerminal {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn try_init_with_options(options: TerminalOptions) -> io::Result<DefaultTerminal> {
+    ALTERNATE_SCREEN_STATE.mark_inactive();
     set_panic_hook();
     enable_raw_mode()?;
     let backend = CrosstermBackend::new(stdout());
@@ -573,7 +630,8 @@ pub fn try_init_with_options(options: TerminalOptions) -> io::Result<DefaultTerm
 /// following steps:
 ///
 /// 1. Raw mode is disabled.
-/// 2. The alternate screen buffer is left.
+/// 2. The alternate screen buffer is left, unless the terminal was initialized without it (for
+///    example via [`init_with_options`] or [`try_init_with_options`]) or it has already been left.
 ///
 /// If either of these steps fail, the error is printed to stderr and ignored.
 ///
@@ -602,7 +660,8 @@ pub fn restore() {
 /// following steps:
 ///
 /// 1. Raw mode is disabled.
-/// 2. The alternate screen buffer is left.
+/// 2. The alternate screen buffer is left, unless the terminal was initialized without it (for
+///    example via [`init_with_options`] or [`try_init_with_options`]) or it has already been left.
 ///
 /// If either of these steps fail, the error is returned.
 ///
@@ -623,8 +682,7 @@ pub fn try_restore() -> io::Result<()> {
     // disabling raw mode first is important as it has more side effects than leaving the alternate
     // screen buffer
     disable_raw_mode()?;
-    execute!(stdout(), LeaveAlternateScreen)?;
-    Ok(())
+    ALTERNATE_SCREEN_STATE.restore(|| execute!(stdout(), LeaveAlternateScreen))
 }
 
 /// Sets a panic hook that restores the terminal before panicking.
@@ -642,8 +700,18 @@ fn set_panic_hook() {
 #[cfg(test)]
 mod tests {
     use core::cell::Cell;
+    use std::io;
 
-    use super::run_terminal;
+    use super::{AlternateScreenState, run_terminal};
+
+    fn leave(count: &Cell<usize>, succeed: bool) -> io::Result<()> {
+        count.set(count.get() + 1);
+        if succeed {
+            Ok(())
+        } else {
+            Err(io::Error::other("leave failed"))
+        }
+    }
 
     #[test]
     fn run_terminal_runs_closure_then_cleanup_and_returns_result() {
@@ -675,5 +743,67 @@ mod tests {
 
         assert_eq!(result, Err("error"));
         assert!(cleanup_ran.get());
+    }
+
+    #[test]
+    fn inactive_state_skips_leaving_alternate_screen() {
+        let state = AlternateScreenState::new();
+        let left_count = Cell::new(0);
+
+        state.mark_inactive();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 0);
+    }
+
+    #[test]
+    fn active_state_leaves_alternate_screen_once() {
+        let state = AlternateScreenState::new();
+        let left_count = Cell::new(0);
+
+        state.mark_inactive();
+        state.mark_active();
+
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
+    }
+
+    #[test]
+    fn unmanaged_state_keeps_leaving_alternate_screen_for_standalone_restore() {
+        let state = AlternateScreenState::new();
+        let left_count = Cell::new(0);
+
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 2);
+    }
+
+    #[test]
+    fn active_state_retries_leaving_alternate_screen_after_error() {
+        let state = AlternateScreenState::new();
+        let left_attempts = Cell::new(0);
+
+        state.mark_active();
+
+        assert!(state.restore(|| leave(&left_attempts, false)).is_err());
+        assert!(state.restore(|| leave(&left_attempts, true)).is_ok());
+        assert!(state.restore(|| leave(&left_attempts, true)).is_ok());
+        assert_eq!(left_attempts.get(), 2);
+    }
+
+    #[test]
+    fn active_then_inactive_does_not_leave_alternate_screen_again() {
+        let state = AlternateScreenState::new();
+        let left_count = Cell::new(0);
+
+        state.mark_active();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
+
+        // Simulates `init_with_options()` after an earlier `init()`, including chained panic hooks.
+        state.mark_inactive();
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert!(state.restore(|| leave(&left_count, true)).is_ok());
+        assert_eq!(left_count.get(), 1);
     }
 }
