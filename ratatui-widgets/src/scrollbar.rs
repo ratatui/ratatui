@@ -568,12 +568,14 @@ impl StatefulWidget for Scrollbar<'_> {
             return;
         }
 
-        if let Some(area) = self.scrollbar_area(area) {
-            let areas = area.columns().flat_map(Rect::rows);
-            let bar_symbols = self.bar_symbols(area, state);
-            for (area, bar) in areas.zip(bar_symbols) {
+        if let Some(bar_area) = self.scrollbar_area(area) {
+            let cells = bar_area.columns().flat_map(Rect::rows);
+            let bar_symbols = self.bar_symbols(bar_area, state);
+            for (cell, bar) in cells.zip(bar_symbols) {
                 if let Some((symbol, style)) = bar {
-                    buf.set_string(area.x, area.y, symbol, style);
+                    // A wide symbol must not spill out of the area.
+                    let max_width = usize::from(area.right() - cell.x);
+                    buf.set_stringn(cell.x, cell.y, symbol, max_width, style);
                 }
             }
         }
@@ -582,6 +584,8 @@ impl StatefulWidget for Scrollbar<'_> {
 
 impl Scrollbar<'_> {
     /// Returns an iterator over the symbols and styles of the scrollbar.
+    ///
+    /// Yields one item per cell along the scrollbar, `None` for the cells to leave untouched.
     fn bar_symbols(
         &self,
         area: Rect,
@@ -594,8 +598,12 @@ impl Scrollbar<'_> {
         let thumb = Some(Some((self.thumb_symbol, self.thumb_style)));
         let end = self.end_symbol.map(|s| Some((s, self.end_style)));
 
+        // The cells covered by the rest of a begin symbol wider than one cell.
+        let begin_rest = self.arrow_length(self.begin_symbol).saturating_sub(1);
+
         // `<`
         iter::once(begin)
+            .chain(iter::repeat_n(Some(None), begin_rest.into()))
             // `<═══`
             .chain(iter::repeat_n(track, track_start_len))
             // `<═══█████`
@@ -696,14 +704,26 @@ impl Scrollbar<'_> {
     /// <═══█████═══════>
     /// ```
     fn track_length_excluding_arrow_heads(&self, area: Rect) -> u16 {
-        let start_len = self.begin_symbol.map_or(0, CellWidth::cell_width);
-        let end_len = self.end_symbol.map_or(0, CellWidth::cell_width);
+        let start_len = self.arrow_length(self.begin_symbol);
+        let end_len = self.arrow_length(self.end_symbol);
         let arrows_len = start_len.saturating_add(end_len);
         if self.orientation.is_vertical() {
             area.height.saturating_sub(arrows_len)
         } else {
             area.width.saturating_sub(arrows_len)
         }
+    }
+
+    /// Returns the number of cells an arrow head takes along the scrollbar: a single row when the
+    /// scrollbar is vertical, the width of the symbol when it is horizontal.
+    fn arrow_length(&self, symbol: Option<&str>) -> u16 {
+        symbol.map_or(0, |symbol| {
+            if self.orientation.is_vertical() {
+                1
+            } else {
+                symbol.cell_width().max(1)
+            }
+        })
     }
 
     const fn viewport_length(&self, state: &ScrollbarState, area: Rect) -> usize {
@@ -1565,5 +1585,54 @@ mod tests {
              content_length={content_length}, viewport={viewport_content_length}, \
              position={max_position} leaves {end} track cell(s) after the thumb"
         );
+    }
+
+    #[rstest]
+    #[case::wide_arrows("👈", "👉", "👈---#####👉")]
+    #[case::wide_begin("👈", ">", "👈----#####>")]
+    #[case::wide_end("<", "👉", "<----#####👉")]
+    #[case::two_character_arrows("<<", ">>", "<<---#####>>")]
+    fn horizontal_arrows_wider_than_one_cell_fill_the_area(
+        #[case] begin: &str,
+        #[case] end: &str,
+        #[case] expected: &str,
+    ) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 1));
+        let mut state = ScrollbarState::new(10).position(9);
+        Scrollbar::new(ScrollbarOrientation::HorizontalTop)
+            .begin_symbol(Some(begin))
+            .end_symbol(Some(end))
+            .track_symbol(Some("-"))
+            .thumb_symbol("#")
+            .render(buffer.area, &mut buffer, &mut state);
+        assert_eq!(buffer, Buffer::with_lines([expected]));
+    }
+
+    #[test]
+    fn vertical_wide_arrows_take_one_row() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 6));
+        let mut state = ScrollbarState::new(10).position(9);
+        Scrollbar::new(ScrollbarOrientation::VerticalLeft)
+            .begin_symbol(Some("👆"))
+            .end_symbol(Some("👇"))
+            .track_symbol(Some("-"))
+            .thumb_symbol("#")
+            .render(buffer.area, &mut buffer, &mut state);
+        let expected = Buffer::with_lines(["👆", "- ", "- ", "# ", "# ", "👇"]);
+        assert_eq!(buffer, expected);
+    }
+
+    #[test]
+    fn vertical_wide_arrows_do_not_overwrite_the_next_column() {
+        let mut buffer = Buffer::with_lines(["abc"; 6]);
+        let mut state = ScrollbarState::new(10).position(9);
+        Scrollbar::new(ScrollbarOrientation::VerticalLeft)
+            .begin_symbol(Some("👆"))
+            .end_symbol(Some("👇"))
+            .track_symbol(Some("-"))
+            .thumb_symbol("#")
+            .render(Rect::new(1, 0, 1, 6), &mut buffer, &mut state);
+        let expected = Buffer::with_lines(["abc", "a-c", "a-c", "a#c", "a#c", "abc"]);
+        assert_eq!(buffer, expected);
     }
 }
