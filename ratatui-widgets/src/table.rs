@@ -1015,7 +1015,11 @@ impl Table<'_> {
         let mut height = 0_u16;
 
         for item in self.rows.iter().skip(start) {
-            if height.saturating_add(item.height) > area.height {
+            // the bottom margin may be cut off, but the top margin pushes the row itself down
+            let row_bottom = height
+                .saturating_add(item.top_margin)
+                .saturating_add(item.height);
+            if row_bottom > area.height {
                 break;
             }
             height = height.saturating_add(item.height_with_margin());
@@ -3149,12 +3153,24 @@ mod tests {
     #[rstest]
     #[case::bottom_margin_may_be_cut_off([Row::new(["a"]).height(2), Row::new(["b"]).height(2).bottom_margin(1)], 0)]
     #[case::row_may_not_be_cut_off([Row::new(["a"]).height(3), Row::new(["b"]).height(2)], 1)]
+    #[case::top_margin_pushes_row_down([Row::new(["a"]).height(2), Row::new(["b"]).height(2).top_margin(1)], 1)]
     fn scrolls_only_when_selected_row_does_not_fit(#[case] rows: [Row; 2], #[case] offset: usize) {
         let table = Table::new(rows, [1]);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 4));
         let mut state = TableState::new().with_selected(1);
         StatefulWidget::render(table, buffer.area, &mut buffer, &mut state);
         assert_eq!(state.offset(), offset);
+    }
+
+    #[test]
+    fn scrolls_to_selected_row_with_top_margin() {
+        let rows = ["a", "b", "c"].map(|cell| Row::new([cell]).top_margin(1));
+        let table = Table::new(rows, [2]).highlight_symbol(">");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 3));
+        let mut state = TableState::new().with_selected(1);
+        StatefulWidget::render(table, buffer.area, &mut buffer, &mut state);
+        assert_eq!(buffer, Buffer::with_lines(["  ", ">b", "  "]));
+        assert_eq!(state.offset(), 1);
     }
 
     #[test]
