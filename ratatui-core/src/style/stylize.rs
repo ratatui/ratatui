@@ -245,20 +245,15 @@ macro_rules! modifier {
 /// by `not_`). The `reset()` method is also provided to reset the style.
 ///
 /// # Examples
-/// ```ignore
+/// ```
 /// use ratatui_core::{
-///     style::{Color, Modifier, Style, Stylize},
-///     text::Line,
-///     widgets::{Block, Paragraph},
+///     style::Stylize,
+///     text::{Line, Text},
 /// };
 ///
 /// let span = "hello".red().on_blue().bold();
-/// let line = Line::from(vec![
-///     "hello".red().on_blue().bold(),
-///     "world".green().on_yellow().not_bold(),
-/// ]);
-/// let paragraph = Paragraph::new(line).italic().underlined();
-/// let block = Block::bordered().title("Title").on_white().bold();
+/// let line = Line::from(vec![span, "world".green().on_yellow().not_bold()]);
+/// let text = Text::from(line).italic().underlined();
 /// ```
 pub trait Stylize<'a, T>: Sized {
     #[must_use = "`bg` returns the modified style without modifying the original"]
