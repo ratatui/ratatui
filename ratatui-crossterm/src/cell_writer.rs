@@ -372,6 +372,38 @@ mod tests {
     }
 
     #[test]
+    fn draw_clears_stale_trailing_cell_before_painting_replacement_wide_glyph() {
+        let area = Rect::new(0, 0, 2, 1);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 0, "한", Style::new().bg(Color::Blue));
+
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "中", Style::default());
+
+        let updates: Vec<_> = prev.diff(&next).into_iter().collect();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|(x, y, cell)| (*x, *y, cell.symbol(), cell.bg))
+                .collect::<Vec<_>>(),
+            [(1, 0, " ", Color::Reset), (0, 0, "中", Color::Reset)]
+        );
+
+        let output = draw_to_string(&updates);
+        let clear_move = output.find(&MoveTo(1, 0).to_string()).unwrap();
+        let repaint_move = output.find(&MoveTo(0, 0).to_string()).unwrap();
+        let cleared_space = output.find(' ').unwrap();
+        let repainted_glyph = output.find('中').unwrap();
+
+        assert!(
+            clear_move < cleared_space
+                && cleared_space < repaint_move
+                && repaint_move < repainted_glyph,
+            "stale trailing cell must be cleared before painting the replacement wide glyph: {output:?}"
+        );
+    }
+
+    #[test]
     fn draw_skips_cursor_move_after_wide_symbol_when_contiguous() {
         // The cell right after a wide glyph's trailing column is where the cursor already is.
         let wide = Cell::new("\u{1F600}"); // 😀
