@@ -1,12 +1,13 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/minimal.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/minimal.tape`
 Output "target/minimal.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 200
+Set Columns 75
+Set Rows 3
 Hide
 Type "cargo run -p minimal"
 Enter
-Sleep 1s
+Wait+Screen "Hello World!"
+Sleep 500ms
 Show
 Sleep 5s

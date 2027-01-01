@@ -1,12 +1,13 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./ratatui-widgets/examples/vhs/barchart.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./ratatui-widgets/examples/vhs/barchart.tape`
 Output "target/barchart.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 600
+Set Columns 75
+Set Rows 18
 Hide
 Type "cargo run -p ratatui-widgets --example barchart"
 Enter
-Sleep 1s
+Wait+Screen "BarChart Widget"
+Sleep 500ms
 Show
 Sleep 1s

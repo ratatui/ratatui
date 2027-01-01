@@ -12,18 +12,19 @@ Our release strategy is:
 [release-plz.toml](./release-plz.toml) and run by the
 [Release-plz](https://github.com/ratatui/ratatui/actions/workflows/release-plz.yml) workflow.
 
-1. Record a new demo gif if necessary. The preferred tool for this is
-[vhs](https://github.com/charmbracelet/vhs) (installation instructions in README).
+1. Record a new demo image if necessary. The preferred tool for this is
+[Betamax](https://github.com/joshka/betamax) (`cargo binstall betamax` or
+`brew install joshka/tap/betamax`).
 
    ```shell
    cargo build -p demo2
-   vhs examples/vhs/demo2.tape
+   betamax run examples/vhs/demo2.tape
    ```
 
-1. Switch branches to the images branch and copy demo2.gif to examples/, commit, and push.
-1. Grab the permalink from <https://github.com/ratatui/ratatui/blob/images/examples/demo2.gif> and
+1. Switch branches to the images branch and copy demo2.webp to examples/, commit, and push.
+1. Grab the permalink from <https://github.com/ratatui/ratatui/blob/images/examples/demo2.webp> and
    append `?raw=true` to redirect to the actual image url. Then update the link in the main README.
-   Avoid adding the gif to the git repo as binary files tend to bloat repositories.
+   Avoid adding the image to the git repo as binary files tend to bloat repositories.
 
 1. Ensure that any breaking changes are documented in [BREAKING-CHANGES.md](./BREAKING-CHANGES.md)
 1. Commit and push the changes to `main`.

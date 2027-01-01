@@ -1,12 +1,13 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./ratatui-widgets/examples/vhs/shadow.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./ratatui-widgets/examples/vhs/shadow.tape`
 Output "target/shadow.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 800
+Set Columns 75
+Set Rows 26
 Hide
 Type "cargo run -p ratatui-widgets --example shadow"
 Enter
-Sleep 1s
+Wait+Screen "Shadow Widget"
+Sleep 500ms
 Show
 Sleep 5s

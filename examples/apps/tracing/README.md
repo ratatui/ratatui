@@ -6,5 +6,5 @@ crate to log to a file.
 To run this demo:
 
 ```shell
-cargo run -p tracing
+cargo run -p tracing@0.0.0
 ```

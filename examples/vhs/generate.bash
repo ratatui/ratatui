@@ -5,11 +5,7 @@
 # - cargo: https://doc.rust-lang.org/cargo/getting-started/installation.html
 # - gh: https://github.com/cli/cli
 # - git: https://git-scm.com/
-# - vhs: https://github.com/charmbracelet/vhs - currently this needs to be installed from the
-#   main branch, as the latest release doesn't support the theme we use or the Screenshot
-#   command. Install using `go install github.com/charmbracelet/vhs@main`
-# - go: https://golang.org/doc/install
-# - ttyd: https://github.com/tsl0922/ttyd
+# - betamax: https://github.com/joshka/betamax
 
 # Exit on error. Append "|| true" if you expect an error.
 set -o errexit
@@ -28,17 +24,19 @@ for app in *; do
 done
 
 for tape_path in examples/vhs/*.tape; do
-    tape_file=${tape_path/examples\/vhs\//} # strip the examples/vhs/ prefix
-    gif_file=${tape_file/.tape/.gif}        # replace the .tape suffix with .gif
-    ~/go/bin/vhs "$tape_path" --quiet
+    betamax run "$tape_path" --quiet
+    # most tapes write a gif, but some write a webp. release-header only writes a screenshot
+    image_path=$(sed -n 's/^Output "\(.*\)"/\1/p' "$tape_path")
+    [[ -n "$image_path" ]] || continue
+    image_file=$(basename "$image_path")
     # this can be pasted into the examples README.md
-    echo "[${gif_file}]: https://github.com/ratatui/ratatui/blob/images/examples/${gif_file}?raw=true"
+    echo "[${image_file}]: https://github.com/ratatui/ratatui/blob/images/examples/${image_file}?raw=true"
 done
 
 git switch images
 git pull --rebase upstream images
-cp target/*.gif examples/
-git add examples/*.gif
+cp target/*.gif target/*.webp examples/
+git add examples/*.gif examples/*.webp
 git commit -m 'docs(examples): update images'
 gh pr create
 git sw -

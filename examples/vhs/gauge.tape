@@ -1,13 +1,14 @@
-# This is a vhs script. See https://github.com/charmbracelet/vhs for more info.
-# To run this script, install vhs and run `vhs ./examples/vhs/gauge.tape`
+# This is a Betamax tape. See https://github.com/joshka/betamax for more info.
+# To run this script, install betamax and run `betamax run ./examples/vhs/gauge.tape`
 Output "target/gauge.gif"
 Set Theme "Aardvark Blue"
-Set Width 1200
-Set Height 850
+Set Columns 75
+Set Rows 28
 Hide
 Type "cargo run -p gauge"
 Enter
-Sleep 2s
+Wait+Screen "Press ENTER to start"
+Sleep 500ms
 Show
 Sleep 2s
 Enter 1
