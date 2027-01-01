@@ -6,22 +6,27 @@ If your contribution is not straightforward, please first discuss the change you
 creating a new issue before making the change, or starting a discussion on
 [discord](https://discord.gg/pMCEU9hNEj).
 
+## Work on what matters to you
+
+The best contributions come from people who use Ratatui and are fixing something that affects them.
+Please don't pick issues at random or submit changes just to build up a contribution history. Every
+issue and pull request takes maintainer time, which is limited.
+
+Before opening a pull request:
+
+- Search the open and closed issues, pull requests and discussions for related work, and link it.
+- If there's already a pull request for the problem, help with that one rather than opening another.
+- If the approach is still being discussed, wait for that to settle first.
+
 ## AI Generated Content
 
-We welcome high quality PRs, whether they are human generated or made with the assistance of AI
-tools, but we ask that you follow these guidelines:
+We welcome contributions made with the help of AI tools, as long as a person understands them,
+stands behind them and responds to the review. You are responsible for what you submit, however it
+was made. End the description with an `Assisted-by` line naming the tool, its version and the model.
+We don't accept issues, pull requests or comments submitted by agents without a person involved.
 
-- **Attribution**: Tell us about your use of AI tools, don't make us guess whether you're using it.
-- **Review**: Make sure you review every line of AI generated content for correctness and relevance.
-- **Quality**: AI-generated content should meet the same quality standards as human-written content.
-- **Quantity**: Avoid submitting large amounts of AI generated content in a single PR. Remember that
-  quality is usually more important than quantity.
-- **License**: Ensure that the AI-generated content is compatible with Ratatui's
-  [License](./LICENSE).
-
-> [!IMPORTANT]
-> Remember that AI tools can assist in generating content, but you are responsible for the final
-> quality and accuracy of the contributions and communicating about it.
+Read the [AI policy](./AI-POLICY.md) before contributing with AI tools. Coding agents should follow
+[AGENTS.md](./AGENTS.md).
 
 ## Reporting issues
 
@@ -32,10 +37,10 @@ found.
 
 ## Pull requests
 
-All contributions are obviously welcome. Please include as many details as possible in your PR
-description to help the reviewer (follow the provided template). Make sure to highlight changes
-which may need additional attention, or you are uncertain about. Any idea with a large scale impact
-on the crate or its users should ideally be discussed in a "Feature Request" issue beforehand.
+We welcome contributions from people who use Ratatui. Keep the PR description short, and make the
+problem and the solution clear. Say how the problem affects you, and highlight changes which may
+need additional attention, or you are uncertain about. Any idea with a large scale impact on the
+crate or its users should ideally be discussed in a "Feature Request" issue beforehand.
 
 ### Keep PRs small, intentional, and focused
 
@@ -48,7 +53,7 @@ guarantee that the behavior is unchanged.
 
 Guidelines for PR size:
 
-- Aim for PRs under 500 lines of changes when possible.
+- Aim for PRs under 300 lines of changes when possible.
 - Split large features into incremental PRs that build on each other.
 - Separate refactoring, formatting, and functional changes into different PRs.
 - If a large PR is unavoidable, clearly explain why in the PR description.
@@ -65,6 +70,37 @@ We prioritize maintaining backwards compatibility and minimizing disruption to u
 - **Document breaking changes**: Clearly mark breaking changes in commit messages and PR descriptions
 
 See our [deprecation notice policy](#deprecation-notice) for more details.
+
+### New widgets and methods
+
+Every widget and convenience method in Ratatui has to be maintained, so new ones have a high bar.
+Please open an issue before writing one. Often a separate crate is a better home, usually named
+`tui-*`.
+
+### Performance changes
+
+Everyone who works on the code later pays for the complexity that an optimization adds, so show that
+it's worth it. We generally prefer clear code to small gains in speed.
+
+- Start from a problem in a real app that you're working on, not a hypothetical one. Measurements
+  alone aren't a reason to make a change. Profile the app to find the cost before changing any code.
+- If the approach adds a dependency or changes a core type, ask about that before you spend time on
+  benchmarks.
+- Test one idea at a time, separately from refactoring and other changes.
+- Compare against `main` with the same workload, build profile and machine. Repeat the runs to see
+  how much the results vary.
+- Measure a typical screen as well as the worst case, and look for cases that got slower.
+- In the PR, give the commands you ran and the absolute times as well as percentages. Gains that
+  affect the frame rate matter most. Saving milliseconds per frame is worth some complexity, but
+  saving nanoseconds rarely is.
+- Drop the change if the results are inconclusive. A result that disproves an idea is still useful.
+  In [#231](https://github.com/ratatui/ratatui/pull/231), a string type that looked faster made
+  benchmarks 20-40% slower.
+
+Avoiding a needlessly slow algorithm is different, and applies to every change, including bug fixes.
+Watch for work that grows faster than its input, such as rescanning all of the items for each item,
+or that covers a whole list or text when only the visible part is drawn. Prefer the simplest approach
+that scales well, and test it with large inputs.
 
 ### Code formatting
 
@@ -102,6 +138,13 @@ describes the nature of the problem that the commit is solving and any unintuiti
 change. It's rare that code changes can easily communicate intent, so make sure this is clearly
 documented.
 
+PRs are squashed when they're merged, and the PR title and description go into the changelog. The PR
+title must also be a conventional commit, such as `fix(table): ...`, with a `!` before the colon if
+it's a breaking change. CI checks this.
+
+If your PR fixes an issue, add a `Fixes: <issue link>` line to the description for each one, so that
+merging the PR closes it.
+
 ### Run CI tests before pushing a PR
 
 Running `cargo xtask ci` before pushing will perform the same checks that we do in the CI process.
@@ -116,6 +159,12 @@ Available xtask commands:
 - `cargo xtask test` - Run all tests
 
 Run `cargo xtask --help` to see all available commands.
+
+While working on a change, it's quicker to run only the tests that match a name in one crate:
+
+```shell
+cargo test -p ratatui-widgets --lib -- gauge
+```
 
 ### Sign your commits
 
@@ -185,15 +234,48 @@ When making changes, consider:
 
 [ARCHITECTURE.md]: https://github.com/ratatui/ratatui/blob/main/ARCHITECTURE.md
 
+### Widgets
+
+- Clip rather than panic. The area may be empty, may not start at `(0, 0)`, and may extend past the
+  buffer.
+- Everything except the backend crates is `no_std`, so use `core` and `alloc` rather than `std`.
+
+### Code style
+
+- Follow the [Rust API Guidelines checklist](https://rust-lang.github.io/api-guidelines/checklist.html).
+- Order code so that it reads well from top to bottom, usually with callers before callees.
+- Fix the class of problem rather than a single case. Look for the root cause and for other places it
+  applies.
+- Aim to reduce complexity over time. If a method is already complex, simplify it or extract named
+  steps rather than adding more to it.
+- Explain what a non-obvious calculation is for, with a well-named variable, a constant, or a comment
+  on its intent.
+- Avoid bounds arithmetic. Clip with `Rect::intersection` or use an iterator such as `Rect::rows`
+  rather than adding saturating math.
+- Avoid `bool` parameters, which are hard to read where they're called. Use an enum or separate
+  methods ([C-CUSTOM-TYPE](https://rust-lang.github.io/api-guidelines/type-safety.html#c-custom-type)).
+
 ### Tests
 
 The [test coverage](https://app.codecov.io/gh/ratatui/ratatui) of the crate is reasonably
 good, but this can always be improved. Focus on keeping the tests simple and obvious and write unit
-tests for all new or modified code. Beside the usual doc and unit tests, one of the most valuable
-test you can write for Ratatui is a test against the `TestBackend`. It allows you to assert the
-content of the output buffer that would have been flushed to the terminal after a given draw call.
-See `widgets_block_renders` in [ratatui/tests/widgets_block.rs](./ratatui/tests/widgets_block.rs)
-for an example.
+tests for all new or modified code.
+
+To test a widget, render it into a `Buffer` and compare that with the expected output. See
+`render_plain_border` in [ratatui-widgets/src/block.rs](./ratatui-widgets/src/block.rs) for an
+example. Use the `TestBackend` to test `Terminal` behavior, as it checks what would have been written
+to the terminal after a draw call.
+
+Tests should be simpler than the code they test, and easy to confirm by eye. Keep them linear, and
+use [rstest](https://docs.rs/rstest) cases rather than loops or helper methods. Test the code
+directly rather than through other features, so that a failure points at one cause.
+
+For a bug fix, add a test that fails before the fix. Write expected output with `Buffer::with_lines`,
+with one row per line so that it reads as a picture.
+
+For a change you can see on screen, also add before and after pictures to the PR.
+[Betamax](https://github.com/joshka/betamax) captures them from a script of keystrokes, and has a
+[skill for coding agents](https://www.joshka.net/betamax/testing/visual-development/).
 
 When writing tests, generally prefer to write unit tests and doc tests directly in the code file
 being tested rather than integration tests in the `tests/` folder.
@@ -320,7 +402,8 @@ Deprecation process:
 
 1. Add `#[deprecated]` attribute with a clear message.
 2. Update documentation to point to the replacement.
-3. Add an entry to `BREAKING-CHANGES.md` if applicable.
+3. Add an entry to `BREAKING-CHANGES.md` if applicable, with a before and after diff. Include changes
+   that only break type inference.
 4. Wait at least two versions before removal.
 5. Consider the impact on the ecosystem before removing.
 
