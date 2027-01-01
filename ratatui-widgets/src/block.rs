@@ -8,12 +8,12 @@
 use alloc::vec::Vec;
 
 use itertools::Itertools;
-use ratatui_core::buffer::Buffer;
+use ratatui_core::buffer::{Buffer, CellWidth};
 use ratatui_core::layout::{Alignment, Rect};
 use ratatui_core::style::{Style, Styled};
 use ratatui_core::symbols::border;
 use ratatui_core::symbols::merge::MergeStrategy;
-use ratatui_core::text::Line;
+use ratatui_core::text::{Line, Span};
 use ratatui_core::widgets::Widget;
 use strum::{Display, EnumString};
 
@@ -1023,16 +1023,27 @@ impl Block<'_> {
             if area.is_empty() {
                 break;
             }
-            let width = area
-                .width
-                .min(Self::line_width_u16(title))
-                .saturating_sub(offset);
+            let title_width = Self::line_width_u16(title);
+            if offset > title_width {
+                // the title and the space after it are cut off entirely
+                offset -= title_width + 1;
+                continue;
+            }
+            let width = area.width.min(title_width - offset);
             let title_area = Rect { width, ..area };
             buf.set_style(title_area, self.titles_style);
             if offset > 0 {
-                // truncate the left side of the title to fit the area
-                title.clone().right_aligned().render(title_area, buf);
-                offset = offset.saturating_sub(width).saturating_sub(1);
+                // truncate the left side of the title by the offset, the right side by the area
+                let (line, indent) = skip_columns(title, offset, width);
+                // like `Line`, leave the cell of a cut wide character untouched but styled
+                buf.set_style(title_area, title.style);
+                let line_area = Rect {
+                    x: title_area.x.saturating_add(indent),
+                    width: width.saturating_sub(indent),
+                    ..title_area
+                };
+                line.render(line_area, buf);
+                offset = 0;
             } else {
                 // truncate the right side of the title to fit the area if needed
                 title.clone().left_aligned().render(title_area, buf);
@@ -1161,6 +1172,30 @@ impl Block<'_> {
         let bottom = self.padding.bottom.saturating_add(u16::from(has_bottom));
         (top, bottom)
     }
+}
+
+/// Returns the part of `line` that starts after its first `columns` columns and is at most
+/// `max_width` columns wide, and the number of columns to indent it by.
+///
+/// The indent is not zero when the cut splits a wide character: like when a [`Line`] truncates
+/// itself, the character is dropped and its visible column is left untouched.
+fn skip_columns<'a>(line: &'a Line<'a>, columns: u16, max_width: u16) -> (Line<'a>, u16) {
+    let mut skipped = 0u16;
+    let mut width = 0u16;
+    let mut spans = Vec::new();
+    for grapheme in line.styled_graphemes(Style::new()) {
+        let grapheme_width = grapheme.symbol.cell_width();
+        if skipped < columns {
+            skipped = skipped.saturating_add(grapheme_width);
+        } else if width < max_width {
+            width = width.saturating_add(grapheme_width);
+            spans.push(Span::styled(grapheme.symbol, grapheme.style));
+        } else {
+            break;
+        }
+    }
+    let line = Line::from(spans).style(line.style);
+    (line, skipped.saturating_sub(columns))
 }
 
 /// An extension trait for [`Block`] that provides some convenience methods.
@@ -2159,6 +2194,36 @@ mod tests {
         assert_eq!(buffer, Buffer::with_lines(["12345 C678"]));
     }
 
+    #[rstest]
+    #[case::single_title(&["0123456789AB"], "123456789A")]
+    #[case::middle_title(&["AAAAAAAAAA", "B", "CCCCCCCCCC"], "AAAA B CCC")]
+    #[case::first_title_hidden(&["ab", "0123456789abcdef"], "123456789a")]
+    #[case::wide_char_cut(&["你好世界你好"], " 好世界你 ")]
+    fn center_titles_truncated_on_both_sides(#[case] titles: &[&str], #[case] expected: &str) {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 1));
+        let mut block = Block::new();
+        for &title in titles {
+            block = block.title(Line::from(title).centered());
+        }
+        block.render(buffer.area, &mut buffer);
+        assert_eq!(buffer, Buffer::with_lines([expected]));
+    }
+
+    #[test]
+    fn center_title_cut_inside_wide_char_keeps_border() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
+        Block::bordered()
+            .title(Line::from("你好世界你好").centered())
+            .render(buffer.area, &mut buffer);
+        #[rustfmt::skip]
+        let expected = Buffer::with_lines([
+            "┌─好世界你─┐",
+            "│          │",
+            "└──────────┘",
+        ]);
+        assert_eq!(buffer, expected);
+    }
+
     #[test]
     fn right_titles() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 1));
@@ -2291,7 +2356,7 @@ mod tests {
             let block = Block::new().title(Line::from("a".repeat(u16::MAX as usize)).centered());
             let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 1));
             block.render_center_titles(TitlePosition::Top, Rect::new(0, 0, 1, 1), &mut buffer);
-            assert_eq!(buffer, Buffer::with_lines([" "]));
+            assert_eq!(buffer, Buffer::with_lines(["a"]));
         }
 
         /// Accumulating centered-title widths must not overflow the running total.
@@ -2302,7 +2367,7 @@ mod tests {
                 .title(Line::from("b".repeat(30_000)).centered());
             let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 1));
             block.render_center_titles(TitlePosition::Top, Rect::new(0, 0, 1, 1), &mut buffer);
-            assert_eq!(buffer, Buffer::with_lines([" "]));
+            assert_eq!(buffer, Buffer::with_lines(["a"]));
         }
 
         /// Centering logic must stay bounded when the input area sits at the maximum x offset.
