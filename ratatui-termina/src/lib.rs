@@ -25,6 +25,7 @@
 
 use std::fmt::{self, Write as FmtWrite};
 use std::io::{self, Write};
+use std::time::Duration;
 
 use ratatui_core::backend::{Backend, ClearType, ScrollByRegion, WindowSize};
 use ratatui_core::buffer::{Cell, CellWidth};
@@ -37,6 +38,16 @@ use termina::escape::csi::{
 };
 use termina::style::{Blink, ColorSpec, Intensity, RgbColor, Underline};
 use termina::{Event, OneBased, Terminal};
+
+/// Same budget as crossterm's unix `cursor::position`.
+const CURSOR_POSITION_TIMEOUT: Duration = Duration::from_millis(2_000);
+
+const fn is_cursor_position_report(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Csi(Csi::Cursor(Cursor::ActivePositionReport { .. }))
+    )
+}
 
 macro_rules! decset {
     ($mode:ident) => {{
@@ -208,12 +219,19 @@ where
         let command = Csi::Cursor(Cursor::RequestActivePositionReport);
         write!(self.terminal, "{command}")?;
         self.terminal.flush()?;
-        let event = self.terminal.read(|event| {
-            matches!(
-                event,
-                Event::Csi(Csi::Cursor(Cursor::ActivePositionReport { .. }))
-            )
-        })?;
+        // `Terminal::read` waits until a report arrives. `poll` returns false when this
+        // budget elapses, so an inline terminal that never answers does not stick in
+        // `Terminal::new` or `resize`.
+        if !self
+            .terminal
+            .poll(is_cursor_position_report, Some(CURSOR_POSITION_TIMEOUT))?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "cursor position report was not received within 2s",
+            ));
+        }
+        let event = self.terminal.read(is_cursor_position_report)?;
         let Event::Csi(Csi::Cursor(Cursor::ActivePositionReport { line, col })) = event else {
             return Err(io::Error::other(
                 "termina returned a non-cursor-position event",
@@ -547,6 +565,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::num::NonZeroU16;
     use std::time::Duration;
 
@@ -561,6 +580,7 @@ mod tests {
         output: Vec<u8>,
         size: termina::WindowSize,
         events: Vec<Event>,
+        poll_timeouts: RefCell<Vec<Option<Duration>>>,
     }
 
     impl MockTerminal {
@@ -574,6 +594,7 @@ mod tests {
                     pixel_height: Some(480),
                 },
                 events: Vec::new(),
+                poll_timeouts: RefCell::new(Vec::new()),
             }
         }
 
@@ -618,8 +639,9 @@ mod tests {
         fn poll<F: Fn(&Event) -> bool>(
             &self,
             filter: F,
-            _timeout: Option<Duration>,
+            timeout: Option<Duration>,
         ) -> io::Result<bool> {
+            self.poll_timeouts.borrow_mut().push(timeout);
             Ok(self.events.iter().any(filter))
         }
 
@@ -686,7 +708,30 @@ mod tests {
         let mut backend = TerminaBackend::new(MockTerminal::new().with_event(event));
 
         let error = backend.get_cursor_position().unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            backend.terminal.poll_timeouts.borrow().as_slice(),
+            &[Some(Duration::from_millis(2_000))]
+        );
+    }
+
+    #[test]
+    fn cursor_position_query_times_out_without_a_report() {
+        let mut backend = backend();
+
+        let error = backend.get_cursor_position().unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            error.to_string(),
+            "cursor position report was not received within 2s"
+        );
+        assert_eq!(
+            backend.terminal.poll_timeouts.borrow().as_slice(),
+            &[Some(Duration::from_millis(2_000))]
+        );
+        let request = Csi::Cursor(Cursor::RequestActivePositionReport);
+        assert_eq!(backend.terminal.output(), request.to_string());
     }
 
     #[test]
