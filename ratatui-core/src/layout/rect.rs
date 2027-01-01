@@ -403,8 +403,8 @@ impl Rect {
     /// ```
     #[must_use = "method returns the modified value"]
     pub fn clamp(self, other: Self) -> Self {
-        let width = self.width.min(other.width);
-        let height = self.height.min(other.height);
+        let width = self.width.min(other.right().saturating_sub(other.x));
+        let height = self.height.min(other.bottom().saturating_sub(other.y));
         let x = self.x.clamp(other.x, other.right().saturating_sub(width));
         let y = self.y.clamp(other.y, other.bottom().saturating_sub(height));
         Self::new(x, y, width, height)
@@ -1016,6 +1016,37 @@ mod tests {
     #[case::too_large(Rect::new(0, 0, 200, 200), Rect::new(10, 10, 100, 100))]
     fn clamp(#[case] rect: Rect, #[case] expected: Rect) {
         let other = Rect::new(10, 10, 100, 100);
+        assert_eq!(rect.clamp(other), expected);
+    }
+
+    /// Struct literals can extend past `u16::MAX`, which `Rect::new` would clamp.
+    #[rstest]
+    #[case::overflow_x(
+        Rect::new(0, 0, 10, 5),
+        Rect { x: u16::MAX - 4, y: 10, width: 20, height: 10 },
+        Rect::new(u16::MAX - 4, 10, 4, 5),
+    )]
+    #[case::overflow_y(
+        Rect::new(0, 0, 5, 10),
+        Rect { x: 10, y: u16::MAX - 4, width: 10, height: 20 },
+        Rect::new(10, u16::MAX - 4, 5, 4),
+    )]
+    #[case::overflow_both(
+        Rect::new(0, 0, 10, 10),
+        Rect { x: u16::MAX - 4, y: u16::MAX - 3, width: 20, height: 20 },
+        Rect::new(u16::MAX - 4, u16::MAX - 3, 4, 3),
+    )]
+    #[case::overflow_both_fits(
+        Rect::new(0, 0, 2, 1),
+        Rect { x: u16::MAX - 4, y: u16::MAX - 3, width: 20, height: 20 },
+        Rect::new(u16::MAX - 4, u16::MAX - 3, 2, 1),
+    )]
+    #[case::overflow_starts_at_max(
+        Rect::new(0, 0, 10, 10),
+        Rect { x: u16::MAX, y: u16::MAX, width: 10, height: 10 },
+        Rect::new(u16::MAX, u16::MAX, 0, 0),
+    )]
+    fn clamp_other_overflow(#[case] rect: Rect, #[case] other: Rect, #[case] expected: Rect) {
         assert_eq!(rect.clamp(other), expected);
     }
 
