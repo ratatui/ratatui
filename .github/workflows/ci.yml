@@ -163,14 +163,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         toolchain: ["1.88.0", "stable"]
         exclude:
           # MSRV breakage is rarely OS-specific, so PRs check it on Linux only. The daily workflow
           # checks MSRV on macOS and Windows.
           - os: windows-latest
-            toolchain: "1.88.0"
-          - os: macos-latest
             toolchain: "1.88.0"
     runs-on: ${{ matrix.os }}
     steps:
@@ -335,7 +333,7 @@ jobs:
   #
   # Each OS runs its backends as steps of one job. The backends share most dependencies, so later
   # steps build incrementally on the earlier ones, and each OS keeps a single cache entry. macOS
-  # runners are also limited, so fewer macOS jobs means less time queued.
+  # runners are limited, so run the stable all-features check on the same Mac as the tests.
   test-backends:
     name: Test ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -348,6 +346,8 @@ jobs:
             backends: crossterm termion termina termwiz
           - name: backends on macos-latest
             os: macos-latest
+            # Start a new cache on main so it can include check artifacts alongside tests.
+            cache-key: macos-backends-and-check
             backends: crossterm termion termina termwiz
           # termion is not supported on windows
           - name: backends on windows-latest
@@ -364,7 +364,7 @@ jobs:
         with:
           # Without a per-matrix key, every backend job on an OS shares one cache entry, and it
           # holds only the dependencies of whichever backend saved it first.
-          key: ${{ matrix.backends }}
+          key: ${{ matrix.cache-key || matrix.backends }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test backends
         shell: bash
@@ -381,6 +381,17 @@ jobs:
             echo "::error::Backend tests failed:$failed"
             exit 1
           fi
+      # Report check failures even if a backend test failed.
+      - name: Install cargo-hack
+        if: runner.os == 'macOS' && !cancelled()
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-hack
+      - name: Check macOS stable
+        if: runner.os == 'macOS' && !cancelled()
+        run: cargo xtask check --all-features
+        env:
+          RUSTUP_TOOLCHAIN: stable
 
   required:
     runs-on: ubuntu-latest
