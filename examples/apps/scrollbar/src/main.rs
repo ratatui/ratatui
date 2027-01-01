@@ -83,9 +83,13 @@ impl App {
             .title("Use h j k l or ◄ ▲ ▼ ► to scroll ".bold());
         frame.render_widget(title, chunks[0]);
 
+        let block = Self::create_block("Vertical scrollbar with arrows");
+        self.vertical_scroll_state = self
+            .vertical_scroll_state
+            .viewport_content_length(usize::from(block.inner(chunks[1]).height));
         let paragraph = Paragraph::new(text.to_owned())
             .gray()
-            .block(Self::create_block("Vertical scrollbar with arrows"))
+            .block(block)
             .scroll((self.vertical_scroll, 0));
         frame.render_widget(paragraph, chunks[1]);
         frame.render_stateful_widget(
@@ -96,11 +100,15 @@ impl App {
             &mut self.vertical_scroll_state,
         );
 
+        let block = Self::create_block(
+            "Vertical scrollbar without arrows, without track symbol and mirrored",
+        );
+        self.vertical_scroll_state = self
+            .vertical_scroll_state
+            .viewport_content_length(usize::from(block.inner(chunks[2]).height));
         let paragraph = Paragraph::new(text.to_owned())
             .gray()
-            .block(Self::create_block(
-                "Vertical scrollbar without arrows, without track symbol and mirrored",
-            ))
+            .block(block)
             .scroll((self.vertical_scroll, 0));
         frame.render_widget(paragraph, chunks[2]);
         frame.render_stateful_widget(
@@ -196,5 +204,33 @@ impl App {
 
         self.render_vertical_scroll(frame, &text, &chunks);
         self.render_horizontal_scroll(frame, &text, &chunks);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::symbols::block;
+
+    use super::*;
+
+    #[test]
+    fn vertical_thumbs_match_the_visible_rows_after_resize() -> Result<()> {
+        let mut app = App::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 37))?;
+        for (height, right, left) in [(37, 2, 2), (31, 2, 1), (29, 1, 1)] {
+            terminal.backend_mut().resize(80, height);
+            let frame = terminal.draw(|frame| app.render(frame))?;
+            for (x, expected) in [(frame.area.right() - 1, right), (0, left)] {
+                let thumb_length = frame
+                    .area
+                    .rows()
+                    .filter(|row| frame.buffer[(x, row.y)].symbol() == block::FULL)
+                    .count();
+                assert_eq!(thumb_length, expected, "column {x} at height {height}");
+            }
+        }
+        Ok(())
     }
 }
