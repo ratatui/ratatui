@@ -295,12 +295,16 @@ impl<B: Backend> Terminal<B> {
         // When the cursor is known to be visible and this frame changes any cells, hide it
         // before the diff is written so the caret does not ride across the cells being
         // written. Visibility is restored below, after the frame is on screen. An unchanged
-        // frame writes no cells, so the cursor is left untouched in that case.
+        // frame writes no cells, so the cursor is left untouched in that case. The tracked
+        // state is updated as soon as the backend hide succeeds, before the fallible writes
+        // below: a later error must not leave the state saying `Visible` while the cursor is
+        // physically hidden, or an unchanged frame would never re-show the cursor.
         let frame_changed = self.buffers[1 - self.current] != self.buffers[self.current];
         let temporarily_hidden =
             frame_changed && self.cursor_visibility == CursorVisibility::Visible;
         if temporarily_hidden {
             self.backend.hide_cursor()?;
+            self.cursor_visibility = CursorVisibility::Hidden;
         }
 
         // Apply the buffer diff to the backend (this is the terminal's "flush" step, distinct
@@ -310,11 +314,7 @@ impl<B: Backend> Terminal<B> {
         // The cursor position can only be changed after the frame is flushed to stdout.
         match cursor_position {
             None => {
-                if temporarily_hidden {
-                    // The cursor was already hidden above; only the tracked state remains to
-                    // be updated.
-                    self.cursor_visibility = CursorVisibility::Hidden;
-                } else {
+                if !temporarily_hidden {
                     self.hide_cursor()?;
                 }
             }
@@ -398,11 +398,28 @@ mod tests {
     #[derive(Debug, Clone, Eq, PartialEq)]
     struct FallibleTestBackend {
         inner: TestBackend,
+        successful_draws_until_failure: Option<usize>,
     }
 
     impl FallibleTestBackend {
         fn new(inner: TestBackend) -> Self {
-            Self { inner }
+            Self {
+                inner,
+                successful_draws_until_failure: None,
+            }
+        }
+
+        /// Creates a backend whose `draw` fails after the given number of successful calls,
+        /// simulating a write error in the middle of [`Terminal::flush`].
+        fn failing_after_draws(inner: TestBackend, successful_draws: usize) -> Self {
+            Self {
+                inner,
+                successful_draws_until_failure: Some(successful_draws),
+            }
+        }
+
+        fn cursor_visible(&self) -> bool {
+            self.inner.cursor_visible()
         }
     }
 
@@ -413,7 +430,17 @@ mod tests {
         where
             I: Iterator<Item = (u16, u16, &'a crate::buffer::Cell)>,
         {
-            self.inner.draw(content).map_err(|err| match err {})
+            let result = self.inner.draw(content).map_err(|err| match err {});
+            match &mut self.successful_draws_until_failure {
+                Some(remaining) if result.is_ok() => {
+                    if *remaining == 0 {
+                        return Err(TestError("simulated draw failure"));
+                    }
+                    *remaining -= 1;
+                }
+                _ => {}
+            }
+            result
         }
 
         fn append_lines(&mut self, n: u16) -> Result<(), Self::Error> {
@@ -462,6 +489,35 @@ mod tests {
         fn flush(&mut self) -> Result<(), Self::Error> {
             self.inner.flush().map_err(|err| match err {})
         }
+    }
+
+    /// When the temporary hide succeeds but writing the frame fails, the tracked visibility
+    /// must already be `Hidden`, so the next frame knows to re-show the cursor.
+    #[test]
+    fn draw_tracks_hidden_cursor_when_frame_write_fails_after_the_temporary_hide() {
+        let backend = FallibleTestBackend::failing_after_draws(TestBackend::new(10, 2), 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // The first draw succeeds and leaves the cursor known to be visible.
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(0, 0)] = Cell::new("a");
+                frame.set_cursor_position((0, 1));
+            })
+            .unwrap();
+        assert_eq!(terminal.cursor_visibility, CursorVisibility::Visible);
+
+        // The second draw changes cells: the cursor is hidden above the failed write.
+        let result = terminal.draw(|frame| {
+            frame.buffer_mut()[(0, 0)] = Cell::new("b");
+            frame.set_cursor_position((0, 1));
+        });
+        assert_eq!(result.unwrap_err().0, "simulated draw failure");
+        assert!(!terminal.backend().cursor_visible());
+
+        // The tracked state must match the physically hidden cursor, even though the draw
+        // never reached the step that would mark it `Visible` again.
+        assert_eq!(terminal.cursor_visibility, CursorVisibility::Hidden);
     }
 
     /// `draw` hides the cursor when the frame does not request a cursor position.
