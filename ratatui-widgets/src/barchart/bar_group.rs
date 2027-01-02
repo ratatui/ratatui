@@ -94,10 +94,26 @@ impl<'a> BarGroup<'a> {
         self
     }
 
-    /// Set the bars of the group to be shown
+    /// Sets the bars of the group, replacing any existing bars.
+    ///
+    /// Accepts any iterable whose items can be converted into [`Bar`], including arrays, vectors,
+    /// and iterators. To keep an existing slice of bars, pass `bars.iter().cloned()`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ratatui::widgets::{Bar, BarGroup};
+    ///
+    /// let group = BarGroup::default().bars([Bar::new(1), Bar::new(2)]);
+    /// let group = group.bars((3..=5).map(Bar::new));
+    /// ```
     #[must_use = "method moves the value of self and returns the modified value"]
-    pub fn bars(mut self, bars: &[Bar<'a>]) -> Self {
-        self.bars = bars.to_vec();
+    pub fn bars<I>(mut self, bars: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<Bar<'a>>,
+    {
+        self.bars = bars.into_iter().map(Into::into).collect();
         self
     }
 
@@ -169,5 +185,52 @@ mod tests {
             .label(Line::from("Group1"));
         assert_eq!(group.label, Some(Line::from("Group1")));
         assert_eq!(group.bars.len(), 2);
+    }
+
+    #[test]
+    fn bars_from_array() {
+        let group = BarGroup::default().bars([Bar::new(1), Bar::new(2)]);
+        assert_eq!(group.bars, [Bar::new(1), Bar::new(2)]);
+    }
+
+    #[test]
+    fn bars_from_vec() {
+        let bars = Vec::from([Bar::new(1), Bar::new(2)]);
+        let group = BarGroup::default().bars(bars);
+        assert_eq!(group.bars, [Bar::new(1), Bar::new(2)]);
+    }
+
+    #[test]
+    fn bars_from_iterator() {
+        let group = BarGroup::default().bars((1..=2).map(Bar::new));
+        assert_eq!(group.bars, [Bar::new(1), Bar::new(2)]);
+    }
+
+    #[test]
+    fn bars_from_convertible_items() {
+        struct LabeledBar<'a>(&'a str, u64);
+
+        impl<'a> From<LabeledBar<'a>> for Bar<'a> {
+            fn from(bar: LabeledBar<'a>) -> Self {
+                Self::with_label(bar.0, bar.1)
+            }
+        }
+
+        let group = BarGroup::default().bars([LabeledBar("A", 1), LabeledBar("B", 2)]);
+        assert_eq!(
+            group.bars,
+            [Bar::with_label("A", 1), Bar::with_label("B", 2)]
+        );
+    }
+
+    #[test]
+    fn bars_replaces_existing_bars() {
+        let group = BarGroup::default()
+            .bars([Bar::new(1), Bar::new(2)])
+            .bars([Bar::new(3)]);
+        assert_eq!(group.bars, [Bar::new(3)]);
+
+        let group = group.bars(core::iter::empty::<Bar>());
+        assert_eq!(group.bars, []);
     }
 }

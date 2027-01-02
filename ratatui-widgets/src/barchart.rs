@@ -1028,7 +1028,7 @@ mod tests {
             .data(
                 BarGroup::default()
                     .label("G")
-                    .bars(&[Bar::default().value(1), Bar::default().value(2)]),
+                    .bars([Bar::default().value(1), Bar::default().value(2)]),
             );
 
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
@@ -1044,12 +1044,12 @@ mod tests {
 
     fn build_test_barchart<'a>() -> BarChart<'a> {
         BarChart::default()
-            .data(BarGroup::default().label("G1").bars(&[
+            .data(BarGroup::default().label("G1").bars([
                 Bar::default().value(2),
                 Bar::default().value(3),
                 Bar::default().value(4),
             ]))
-            .data(BarGroup::default().label("G2").bars(&[
+            .data(BarGroup::default().label("G2").bars([
                 Bar::default().value(3),
                 Bar::default().value(4),
                 Bar::default().value(5),
@@ -1124,7 +1124,7 @@ mod tests {
         }
 
         let chart: BarChart<'_> = BarChart::default()
-            .data(BarGroup::default().bars(&[bar, Bar::default().value(5)]))
+            .data(BarGroup::default().bars([bar, Bar::default().value(5)]))
             .direction(Direction::Horizontal)
             .bar_style(Style::default().yellow())
             .value_style(Style::default().italic())
@@ -1192,7 +1192,7 @@ mod tests {
             .data(
                 BarGroup::default()
                     .label(Span::from("G1").red())
-                    .bars(&[Bar::default().value(2)]),
+                    .bars([Bar::default().value(2)]),
             )
             .group_gap(1)
             .direction(Direction::Horizontal)
@@ -1242,7 +1242,7 @@ mod tests {
         let chart: BarChart<'_> = BarChart::default().data(
             BarGroup::default()
                 .label(Line::from(Span::from("G")).alignment(Alignment::Right))
-                .bars(&[Bar::default().value(2), Bar::default().value(5)]),
+                .bars([Bar::default().value(2), Bar::default().value(5)]),
         );
 
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
@@ -1264,12 +1264,12 @@ mod tests {
             .data(
                 BarGroup::default()
                     .label("long label")
-                    .bars(&[Bar::default().value(1)]),
+                    .bars([Bar::default().value(1)]),
             )
             .data(
                 BarGroup::default()
                     .label("B")
-                    .bars(&[Bar::default().value(1)]),
+                    .bars([Bar::default().value(1)]),
             );
 
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 4));
@@ -1295,7 +1295,7 @@ mod tests {
 
         BarChart::default()
             .direction(Direction::Horizontal)
-            .data(BarGroup::default().bars(&[Bar::with_label("wide", 3)]))
+            .data(BarGroup::default().bars([Bar::with_label("wide", 3)]))
             .render(area, &mut buffer);
 
         assert_eq!(buffer[(5, 3)].symbol(), "w");
@@ -1316,7 +1316,7 @@ mod tests {
 
     #[test]
     fn test_unicode_as_value() {
-        let group = BarGroup::default().bars(&[
+        let group = BarGroup::default().bars([
             Bar::default().value(123).label("B1").text_value("写"),
             Bar::default().value(321).label("B2").text_value("写"),
             Bar::default().value(333).label("B2").text_value("写"),
@@ -1497,7 +1497,7 @@ mod tests {
     fn two_lines_without_bar_labels() {
         let group = BarGroup::default()
             .label(Line::from("Group").alignment(Alignment::Center))
-            .bars(&[
+            .bars([
                 Bar::default().value(0),
                 Bar::default().value(1),
                 Bar::default().value(2),
@@ -1525,7 +1525,7 @@ mod tests {
     fn one_lines_with_more_bars() {
         let bars: Vec<Bar> = (0..30).map(|i| Bar::default().value(i)).collect();
 
-        let chart = BarChart::default().data(BarGroup::default().bars(&bars));
+        let chart = BarChart::default().data(BarGroup::default().bars(bars));
 
         let mut buffer = Buffer::empty(Rect::new(0, 0, 59, 1));
         chart.render(buffer.area, &mut buffer);
@@ -1605,7 +1605,7 @@ mod tests {
             Bar::default().text_value(text_value).value(4),
         ];
         let chart = BarChart::default()
-            .data(BarGroup::default().bars(&bars))
+            .data(BarGroup::default().bars(bars))
             .bar_gap(0)
             .direction(Direction::Horizontal);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 5));
@@ -1672,7 +1672,7 @@ mod tests {
         let chart = BarChart::default()
             .direction(Direction::Horizontal)
             .bar_gap(0)
-            .data(BarGroup::default().bars(&[Bar::default().value(5).text_value("")]));
+            .data(BarGroup::default().bars([Bar::default().value(5).text_value("")]));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 1));
         chart.render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines(["█████"]));
@@ -1692,7 +1692,7 @@ mod tests {
             .text_value("ααααα")
             .value_style(Style::default().red());
         let chart = BarChart::default()
-            .data(BarGroup::default().bars(&[bar, Bar::default().value(5)]))
+            .data(BarGroup::default().bars([bar, Bar::default().value(5)]))
             .direction(Direction::Horizontal)
             .bar_style(Style::default().yellow())
             .value_style(Style::default().italic())
@@ -1800,7 +1800,7 @@ mod tests {
             .bar_gap(0)
             .data(
                 BarGroup::default()
-                    .bars(&[Bar::default().value(10).text_value("一二三四五六七八九十")]),
+                    .bars([Bar::default().value(10).text_value("一二三四五六七八九十")]),
             );
         let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 1));
         chart.render(buffer.area, &mut buffer);
@@ -1846,7 +1846,7 @@ mod tests {
     #[test]
     fn vertical_chart_with_many_bars_does_not_overflow() {
         let bars: Vec<Bar> = (0..32_769).map(|_| Bar::new(1)).collect();
-        let chart = BarChart::default().data(BarGroup::default().label("Group").bars(&bars));
+        let chart = BarChart::default().data(BarGroup::default().label("Group").bars(bars));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 10));
 
         chart.render(buffer.area, &mut buffer);
@@ -1860,7 +1860,7 @@ mod tests {
         let bars: Vec<Bar> = (0..65_536).map(|_| Bar::new(1)).collect();
         let chart = BarChart::default()
             .direction(Direction::Horizontal)
-            .data(BarGroup::default().bars(&bars));
+            .data(BarGroup::default().bars(bars));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
 
         chart.render(buffer.area, &mut buffer);
@@ -1874,7 +1874,7 @@ mod tests {
     fn wide_bar_does_not_overflow_group_width() {
         let chart = BarChart::default()
             .bar_width(u16::MAX)
-            .data(BarGroup::default().bars(&[Bar::new(1)]));
+            .data(BarGroup::default().bars([Bar::new(1)]));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 5));
 
         chart.render(buffer.area, &mut buffer);
@@ -1888,7 +1888,7 @@ mod tests {
         let chart = BarChart::default().bar_width(0).bar_gap(0).data(
             BarGroup::default()
                 .label("G")
-                .bars(&[Bar::new(1), Bar::new(2)]),
+                .bars([Bar::new(1), Bar::new(2)]),
         );
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
 
@@ -1909,7 +1909,7 @@ mod tests {
         #[case] bar_gap: u16,
         #[case] group_gap: u16,
     ) {
-        let group = BarGroup::default().label("G").bars(&[Bar::new(1)]);
+        let group = BarGroup::default().label("G").bars([Bar::new(1)]);
         let chart = BarChart::default()
             .direction(direction)
             .bar_gap(bar_gap)
@@ -1974,7 +1974,7 @@ mod tests {
         let label = "x".repeat(usize::from(u16::MAX));
         let chart = BarChart::default()
             .direction(Direction::Horizontal)
-            .data(BarGroup::default().bars(&[Bar::new(1).label(label)]));
+            .data(BarGroup::default().bars([Bar::new(1).label(label)]));
         let mut buffer = Buffer::empty(Rect::new(5, 0, 10, 3));
 
         chart.render(buffer.area, &mut buffer);

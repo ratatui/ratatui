@@ -25,6 +25,7 @@ This is a quick summary of the sections below:
   - `HighlightSpacing` is split into `ListHighlightSpacing` and `TableHighlightSpacing`
   - `Paragraph::scroll` now accepts `(usize, usize)` instead of `(u16, u16)`
   - `Layout::try_areas` and `Rect::try_layout` return `LayoutError` instead of `TryFromSliceError`
+  - `BarGroup::bars` now accepts `IntoIterator<Item: Into<Bar<'a>>>` instead of `&[Bar<'a>]`
 - [v0.30.1](#v0301)
   - Adding `AsRef` impls for widgets may affect type inference in rare cases
   - MSRV is now 1.88.0
@@ -396,6 +397,32 @@ failed. They now return `LayoutError` for both. Code that names the error type n
 +fn areas(area: Rect) -> Result<[Rect; 2], LayoutError> {
      Layout::vertical([Length(1), Fill(1)]).try_areas(area)
  }
+```
+
+### `BarGroup::bars` now accepts `IntoIterator<Item: Into<Bar<'a>>>`
+
+`BarGroup::bars` now accepts arrays, vectors, and iterators of items convertible into `Bar<'a>`,
+instead of requiring a `&[Bar<'a>]`.
+
+Pass an owned collection by value:
+
+```diff
+- BarGroup::default().bars(&bars)
++ BarGroup::default().bars(bars)
+```
+
+To retain an existing slice of bars, clone its items:
+
+```diff
+- BarGroup::default().bars(bars)
++ BarGroup::default().bars(bars.iter().cloned())
+```
+
+An empty collection requires an explicit item type:
+
+```diff
+- BarGroup::default().bars(&[])
++ BarGroup::default().bars(core::iter::empty::<Bar>())
 ```
 
 ## [v0.30.1](https://github.com/ratatui/ratatui/releases/tag/ratatui-v0.30.1)

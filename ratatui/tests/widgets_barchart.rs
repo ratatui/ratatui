@@ -44,7 +44,7 @@ fn widgets_barchart_group() {
             let barchart = BarChart::default()
                 .block(Block::bordered())
                 .data(
-                    BarGroup::default().label("Mar").bars(&[
+                    BarGroup::default().label("Mar").bars([
                         Bar::default()
                             .value(10)
                             .label("C1")
