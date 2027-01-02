@@ -64,7 +64,7 @@ pub fn turned_off_by(attributes: CrosstermAttributes) -> Modifier {
 }
 
 /// The modifiers that Crossterm's `NormalIntensity` attribute turns off together.
-const INTENSITY: Modifier = Modifier::BOLD.union(Modifier::DIM);
+pub const INTENSITY: Modifier = Modifier::BOLD.union(Modifier::DIM);
 
 /// Pairs each modifier, or group of modifiers, with the Crossterm attribute for it, in the order
 /// the attributes are written to the terminal.
