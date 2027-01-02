@@ -62,8 +62,12 @@ impl Shape for Circle {
         let Some((scale_x, scale_y)) = painter.scale else {
             return;
         };
+        let (resolution_x, resolution_y) = painter.context.grid.resolution();
+        if resolution_x < 1.0 || resolution_y < 1.0 {
+            return;
+        }
         let (scale_x, scale_y) = (2.0 * scale_x, 2.0 * scale_y);
-        let (max_x, max_y) = ((right - left) * scale_x, (top - bottom) * scale_y);
+        let (max_x, max_y) = (2.0 * (resolution_x - 1.0), 2.0 * (resolution_y - 1.0));
         let center_x = ((self.x - left) * scale_x).round();
         let center_y = ((top - self.y) * scale_y).round();
         let radius_x = self.radius.abs() * scale_x;
@@ -589,5 +593,33 @@ mod tests {
             .filter(|cell| cell.symbol() != " ")
             .count();
         assert_eq!(count, painted);
+    }
+
+    #[test]
+    fn reaches_right_and_bottom_edges_and_preserves_parity_on_100_bounds() {
+        let area = Rect::new(0, 0, 30, 30);
+        let mut buffer = Buffer::empty(area);
+        Canvas::default()
+            .marker(Marker::Dot)
+            .x_bounds([0.0, 100.0])
+            .y_bounds([0.0, 100.0])
+            .paint(|ctx| ctx.draw(&Circle::new(50.0, 50.0, 50.0, Color::Red)))
+            .render(area, &mut buffer);
+
+        assert_eq!(buffer[(0, 14)].symbol(), "•");
+        assert_eq!(buffer[(29, 14)].symbol(), "•");
+        assert_eq!(buffer[(14, 0)].symbol(), "•");
+        assert_eq!(buffer[(14, 29)].symbol(), "•");
+
+        let mut arc_buf = Buffer::empty(area);
+        Canvas::default()
+            .marker(Marker::Dot)
+            .x_bounds([0.0, 100.0])
+            .y_bounds([0.0, 100.0])
+            .paint(|ctx| ctx.draw(&Circle::new(0.0, 0.0, 120.0, Color::Red)))
+            .render(area, &mut arc_buf);
+
+        assert_eq!(arc_buf[(20, 0)].symbol(), "•");
+        assert_eq!(arc_buf[(29, 9)].symbol(), "•");
     }
 }
