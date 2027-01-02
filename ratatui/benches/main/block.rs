@@ -1,3 +1,5 @@
+use std::hint::black_box;
+
 use criterion::{BatchSize, Bencher, Criterion, criterion_group};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
@@ -30,6 +32,19 @@ fn block(c: &mut Criterion) {
                 .title("test title")
                 .title_bottom(Line::from("bottom left title").alignment(Alignment::Right)),
             |b, block| render(b, block, buffer_size),
+        );
+    }
+
+    let block = Block::bordered()
+        .title_top(Line::raw("Build status").centered())
+        .title_top(Line::raw("Live").centered());
+    for (name, width) in [("fitting", 32), ("truncated", 14)] {
+        let area = Rect::new(0, 0, width, 3);
+        let mut buffer = Buffer::empty(area);
+        group.bench_with_input(
+            format!("render_centered_titles/{name}"),
+            &block,
+            |b, block| b.iter(|| block.render(area, black_box(&mut buffer))),
         );
     }
 
