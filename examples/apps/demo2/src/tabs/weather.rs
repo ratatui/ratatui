@@ -1,4 +1,3 @@
-use itertools::Itertools;
 use jiff::ZonedDateTime;
 use palette::Okhsv;
 use ratatui::buffer::Buffer;
@@ -78,29 +77,26 @@ fn render_simple_barchart(area: Rect, buf: &mut Buffer) {
         ("Thu", 69),
         ("Fri", 73),
     ];
-    let data = data
-        .into_iter()
-        .map(|(label, value)| {
-            Bar::default()
-                .value(value)
-                // This doesn't actually render correctly as the text is too wide for the bar
-                // See https://github.com/ratatui/ratatui/issues/513 for more info
-                // (the demo GIFs hack around this by hacking the calculation in bars.rs)
-                .text_value(format!("{value}°"))
-                .style(if value > 70 {
-                    Style::new().fg(Color::Red)
-                } else {
-                    Style::new().fg(Color::Yellow)
-                })
-                .value_style(if value > 70 {
-                    Style::new().fg(Color::Gray).bg(Color::Red).bold()
-                } else {
-                    Style::new().fg(Color::DarkGray).bg(Color::Yellow).bold()
-                })
-                .label(label)
-        })
-        .collect_vec();
-    let group = BarGroup::default().bars(&data);
+    let data = data.into_iter().map(|(label, value)| {
+        Bar::default()
+            .value(value)
+            // This doesn't actually render correctly as the text is too wide for the bar
+            // See https://github.com/ratatui/ratatui/issues/513 for more info
+            // (the demo GIFs hack around this by hacking the calculation in bars.rs)
+            .text_value(format!("{value}°"))
+            .style(if value > 70 {
+                Style::new().fg(Color::Red)
+            } else {
+                Style::new().fg(Color::Yellow)
+            })
+            .value_style(if value > 70 {
+                Style::new().fg(Color::Gray).bg(Color::Red).bold()
+            } else {
+                Style::new().fg(Color::DarkGray).bg(Color::Yellow).bold()
+            })
+            .label(label)
+    });
+    let group = BarGroup::default().bars(data);
     BarChart::default()
         .data(group)
         .bar_width(3)
@@ -119,7 +115,7 @@ fn render_horizontal_barchart(area: Rect, buf: &mut Buffer) {
             .value(71)
             .value_style(Style::new().bold()), // current season
     ];
-    let group = BarGroup::default().label("GPU").bars(&data);
+    let group = BarGroup::default().label("GPU").bars(data);
     BarChart::default()
         .block(Block::new().padding(Padding::new(0, 0, 2, 0)))
         .direction(Direction::Horizontal)

@@ -41,13 +41,12 @@ fn render(frame: &mut Frame, temperatures: &[u8]) {
 
 /// Create a vertical bar chart from the temperatures data.
 fn vertical_barchart(temperatures: &[u8]) -> BarChart<'_> {
-    let bars: Vec<Bar> = temperatures
+    let bars = temperatures
         .iter()
         .enumerate()
-        .map(|(hour, value)| vertical_bar(hour, value))
-        .collect();
+        .map(|(hour, value)| vertical_bar(hour, value));
     BarChart::default()
-        .data(BarGroup::default().bars(&bars))
+        .data(BarGroup::default().bars(bars))
         .bar_width(5)
 }
 
