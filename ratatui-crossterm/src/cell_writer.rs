@@ -81,7 +81,14 @@ impl<'a, W: Write> CellWriter<'a, W> {
     #[inline]
     fn set_style(&mut self, cell: &Cell) -> io::Result<()> {
         if cell.modifier != self.modifier {
+            let ends_intensity = (self.modifier - cell.modifier).intersects(attributes::INTENSITY);
             self.set_modifier(cell.modifier)?;
+            // The Linux console shows bright colors by making the text bold, so ending bold or dim
+            // also darkens the color, and dark gray turns black. Send the color again if
+            // `set_colors` won't.
+            if ends_intensity && cell.fg == self.fg && cell.fg != Color::Reset {
+                self.queue(SetForegroundColor(cell.fg.into_crossterm()))?;
+            }
         }
         self.set_colors(cell.fg, cell.bg)?;
         #[cfg(feature = "underline-color")]
@@ -378,6 +385,29 @@ mod tests {
         let next = Cell::new("a");
         let output = draw_to_string(&[(0, 0, &wide), (2, 0, &next)]);
         assert!(!output.contains(&MoveTo(2, 0).to_string()));
+    }
+
+    #[rstest]
+    #[case::bold_ends(Modifier::BOLD, Modifier::empty(), Color::DarkGray, true)]
+    #[case::dim_ends(Modifier::DIM, Modifier::empty(), Color::DarkGray, true)]
+    #[case::bold_becomes_dim(Modifier::BOLD, Modifier::DIM, Color::DarkGray, true)]
+    #[case::bold_starts(Modifier::empty(), Modifier::BOLD, Color::DarkGray, false)]
+    #[case::italic_ends(Modifier::ITALIC, Modifier::empty(), Color::DarkGray, false)]
+    #[case::default_color(Modifier::BOLD, Modifier::empty(), Color::Reset, false)]
+    fn draw_resends_unchanged_foreground_when_intensity_ends(
+        #[case] from: Modifier,
+        #[case] to: Modifier,
+        #[case] fg: Color,
+        #[case] resends: bool,
+    ) {
+        let (mut a, mut b) = (Cell::new("a"), Cell::new("b"));
+        a.set_style(Style::new().fg(fg).add_modifier(from));
+        b.set_style(Style::new().fg(fg).add_modifier(to));
+        let output = draw_to_string(&[(0, 0, &a), (1, 0, &b)]);
+        let (_, after_a) = output.split_once('a').unwrap();
+        let (between, _) = after_a.split_once('b').unwrap();
+        let color = SetForegroundColor(fg.into_crossterm()).to_string();
+        assert_eq!(between.ends_with(&color), resends, "got: {output:?}");
     }
 
     #[rstest]
